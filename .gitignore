@@ -1,0 +1,10 @@
+private/
+build/
+*.keystore
+*.apk
+*.aab
+*.idsig
+keystore-password.txt
+assets/tunes/*.wav
+assets/sfx/*.wav
+res/mipmap-*/ic_launcher.png

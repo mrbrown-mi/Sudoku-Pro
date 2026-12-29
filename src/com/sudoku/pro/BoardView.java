@@ -5,12 +5,27 @@ import java.util.*;
 public class BoardView extends View {
     public interface Listener{void onCell(int idx);}
     public Listener listener;
+    public int size=9;
     public int[] values=new int[81],solution=new int[81],notes=new int[81];
     public boolean[] given=new boolean[81];
+    public void setSize(int n){
+        size=n;int cells=n*n;
+        if(values.length!=cells){values=new int[cells];solution=new int[cells];notes=new int[cells];given=new boolean[cells];}
+        sweep=new boolean[cells];selected=-1;
+    }
+    int boxR(){return 3;} int boxC(){return size/3;}
+    float gapPx(float dens){return Math.max(1.5f,dens*(size==9?2.2f:size==12?1.6f:1.2f));}
+    float boxGapPx(float dens){return dens*(size==9?7f:size==12?5f:4f);}
+    float cellPx(float dens){
+        float gap=gapPx(dens),boxGap=boxGapPx(dens);
+        return (getWidth()-(size-1)*gap-(size/boxC()-1)*boxGap)/size;
+    }
+    float posPx(int i,float dens){float gap=gapPx(dens),boxGap=boxGapPx(dens);
+        return i*(cellPx(dens)+gap)+(i/boxC())*boxGap;}
     public int selected=-1; public boolean autoCheck=true,highlight=true,paused=false,night=false;
     public int correctCell=-1; public long correctStart=0;
     public long popStart=0,shakeStart=0,sweepStart=0; public int popCell=-1,shakeCell=-1;
-    public final boolean[] sweep=new boolean[81];
+    public boolean[] sweep=new boolean[81];
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private float downX,downY;
     public BoardView(Context c){super(c);setLayerType(LAYER_TYPE_HARDWARE,null);}
@@ -22,11 +37,11 @@ public class BoardView extends View {
     @Override public boolean onTouchEvent(MotionEvent e){
         if(e.getAction()==MotionEvent.ACTION_DOWN){downX=e.getX();downY=e.getY();return true;}
         if(e.getAction()==MotionEvent.ACTION_UP){
-            float dens=getResources().getDisplayMetrics().density;float gap=Math.max(2f,dens*2.2f),boxGap=dens*7f;
-            float cell=(getWidth()-2*boxGap-8*gap)/9f;
+            float dens=getResources().getDisplayMetrics().density;
+            float cell=cellPx(dens);
             int c=-1,r=-1;
-            for(int i=0;i<9;i++){float x=i*(cell+gap)+(i/3)*boxGap;if(e.getX()>=x&&e.getX()<=x+cell)c=i;if(e.getY()>=x&&e.getY()<=x+cell)r=i;}
-            if(r>=0&&r<9&&c>=0&&c<9&&listener!=null)listener.onCell(r*9+c);
+            for(int i=0;i<size;i++){float x=posPx(i,dens);if(e.getX()>=x&&e.getX()<=x+cell)c=i;if(e.getY()>=x&&e.getY()<=x+cell)r=i;}
+            if(r>=0&&r<size&&c>=0&&c<size&&listener!=null)listener.onCell(r*size+c);
             return true;
         }
         return true;
@@ -36,16 +51,15 @@ public class BoardView extends View {
     public void triggerSweep(Collection<Integer> cells){Arrays.fill(sweep,false);for(int i:cells)sweep[i]=true;sweepStart=System.currentTimeMillis();invalidate();}
     @Override protected void onDraw(Canvas cv){
         float dens=getResources().getDisplayMetrics().density;
-        float gap=Math.max(2f,dens*2.2f), boxGap=dens*7f;
-        float size=getWidth(); float cell=(size-2*boxGap-8*gap)/9f;
+        float w=getWidth(); float cell=cellPx(dens);
         long now=System.currentTimeMillis(); boolean anim=false;
-        int selR=selected>=0?selected/9:-1,selC=selected>=0?selected%9:-1,selV=selected>=0?values[selected]:0;
+        int selR=selected>=0?selected/size:-1,selC=selected>=0?selected%size:-1,selV=selected>=0&&selected<values.length?values[selected]:0;
         p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER);
-        for(int i=0;i<81;i++){
-            int r=i/9,c=i%9;
-            float x=c*(cell+gap)+(c/3)*boxGap, y=r*(cell+gap)+(r/3)*boxGap;
+        for(int i=0;i<size*size;i++){
+            int r=i/size,c=i%size;
+            float x=posPx(c,dens), y=posPx(r,dens);
             boolean wrong=autoCheck&&!given[i]&&values[i]!=0&&solution[i]!=0&&values[i]!=solution[i];
-            boolean peer=highlight&&selected>=0&&(r==selR||c==selC||(r/3==selR/3&&c/3==selC/3));
+            boolean peer=highlight&&selected>=0&&(r==selR||c==selC||(r/boxR()==selR/boxR()&&c/boxC()==selC/boxC()));
             boolean same=highlight&&selV!=0&&values[i]==selV;
             int tile;
             if(wrong)tile=0xFFF0445E;
@@ -73,22 +87,23 @@ public class BoardView extends View {
             if(i==shakeCell){float t=(now-shakeStart)/380f;if(t<1){dx=(float)Math.sin(t*Math.PI*6)*(1-t)*cell*.12f;anim=true;}}
             if(i==popCell){float t=(now-popStart)/320f;if(t<1){scale=1+.35f*(float)Math.sin(t*Math.PI);anim=true;}}
             if(values[i]!=0&&!paused){
-                p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(cell*.58f*scale);
+                p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(cell*(values[i]>=10?.44f:.58f)*scale);
                 p.setColor(wrong||(i==correctCell&&now-correctStart<1400)?Color.WHITE:0xFF1287E8);
                 Paint.FontMetrics fm=p.getFontMetrics();
                 cv.drawText(String.valueOf(values[i]),cx+dx,cy-(fm.ascent+fm.descent)/2,p);
             }else if(notes[i]!=0&&!paused){
-                p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(cell*.23f);p.setColor(0xFFDFF3FF);
-                for(int n=1;n<=9;n++)if((notes[i]&(1<<n))!=0){
-                    int nr=(n-1)/3,nc=(n-1)%3;
-                    cv.drawText(String.valueOf(n),x+(nc+.5f)*cell/3,y+(nr+.72f)*cell/3,p);
+                int cols=size==9?3:4,rows=(size+cols-1)/cols;
+                p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(cell*.20f);p.setColor(0xFFDFF3FF);
+                for(int n=1;n<=size;n++)if((notes[i]&(1<<n))!=0){
+                    int nr=(n-1)/cols,nc=(n-1)%cols;
+                    cv.drawText(String.valueOf(n),x+(nc+.5f)*cell/cols,y+(nr+.72f)*cell/rows,p);
                 }
             }
         }
         if(paused){
-            p.setColor(0xD90B3D91);cv.drawRoundRect(new RectF(0,0,size,size),cell*.3f,cell*.3f,p);
+            p.setColor(0xD90B3D91);cv.drawRoundRect(new RectF(0,0,w,w),cell*.3f,cell*.3f,p);
             p.setColor(Color.WHITE);p.setTextSize(cell*.8f);p.setTypeface(Typeface.DEFAULT_BOLD);
-            cv.drawText("\u275A\u275A",size/2,size/2+cell*.28f,p);
+            cv.drawText("\u275A\u275A",w/2,w/2+cell*.28f,p);
         }
         if(anim)postInvalidateOnAnimation();
     }

@@ -10,13 +10,15 @@ public class MainActivity extends Activity {
     Handler handler=new Handler(Looper.getMainLooper());
     boolean bn=false,relaxed=true,paused=false,gameOver=false,won=false;
     int difficulty=0,type=0,level=1,selected=-1,mistakes=0,hintsUsed=0,elapsed=0,coins=100,score=0;
+    int size=9,classicSize=9;
     String screen="home"; boolean splashDone=false;
     int[] puzzle=new int[81],solution=new int[81],values=new int[81],notes=new int[81];
     boolean[] given=new boolean[81];
     String dailyDate=""; boolean counted=false,rewarded=false;
     Deque<String> undoStack=new ArrayDeque<>();
-    BoardView board; TextView timerText,mistakeText,msgText,coinText,scoreText,heartsText; Button[] numBtns=new Button[10]; Button hintBtn;
-    View pauseOverlay,gameContent; TextView pauseTimeText;
+    BoardView board; TextView timerText,mistakeText,msgText,coinText,scoreText,heartsText; Button[] numBtns=new Button[16]; Button hintBtn;
+    View pauseOverlay,gameContent,pauseCard; TextView pauseTimeText;
+    FrameLayout stage; View currentRoot; String currentScreen=""; boolean transitioning=false; Runnable finishTransition;
     ConfettiView confetti; long lastTick=0; boolean inGame=false;
     Runnable ticker=new Runnable(){public void run(){
         int next=SudokuEngine.timerAfterTick(elapsed,inGame,paused,gameOver,won);
@@ -68,6 +70,22 @@ public class MainActivity extends Activity {
                 .putString("tune",SudokuEngine.tuneAfterSplit(pref.getString("tune","auto"),legacySound))
                 .putBoolean("v17SplitSound",true).apply();
         }
+        // v1.1.0: Relaxed and Challenge get SEPARATE level sets/progress
+        // (different puzzles per mode). Existing shared progress becomes
+        // Relaxed, whose level seeds are unchanged; Challenge starts
+        // fresh. Old keys are kept untouched as a backup. Finishing
+        // level 100 opens 101 via unlockedFor().
+        if(!pref.getBoolean("v110LevelModes",false)){
+            String[] migrated=SudokuEngine.migrateLevelStars(pref.getString("levelStars",""));
+            pref.edit()
+                .putString("levelStarsRelaxed",migrated[0])
+                .putString("levelStarsChallenge",migrated[1])
+                .putInt("unlockedRelaxed",pref.getInt("unlockedLevel",1))
+                .putInt("unlockedChallenge",1)
+                .putBoolean("v110LevelModes",true).apply();
+        }
+        classicSize=pref.getInt("classicSize",9);
+        if(!SudokuEngine.isSize(classicSize))classicSize=9;
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         sound.init(this,pref.getBoolean("gameSounds",true),pref.getString("tune","auto"));
         if(Build.VERSION.SDK_INT>=33){
@@ -75,6 +93,7 @@ public class MainActivity extends Activity {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::handleBack);
         }
         handler.postDelayed(ticker,1000);
+        stage=new FrameLayout(this);setContentView(stage);
         showOpening();
     }
     @Override protected void onPause(){
@@ -90,7 +109,51 @@ public class MainActivity extends Activity {
     // First tap after launch also (re)starts the tune if the audio thread died.
     @Override public boolean dispatchTouchEvent(MotionEvent e){
         if(e.getAction()==MotionEvent.ACTION_DOWN)sound.ensurePlaying();
+        if(transitioning)return true; // no double-taps mid slide
         return super.dispatchTouchEvent(e);
+    }
+    /** v1.1.1 smooth slide+fade between screens. Forward: new screen
+     *  slides in from the right while fading in, old drifts left and
+     *  fades; back navigation reverses; bottom-nav tabs slide by tab
+     *  order. Same-screen refreshes (tune/size/toggle/mode chips) swap
+     *  instantly with no slide. Background numbers/stars are a function
+     *  of absolute time, so they continue seamlessly across screens.
+     *  Animator scale 0 = instant swap. */
+    void transitionTo(View next){
+        String to=screen;
+        if(stage==null){setContentView(next);currentRoot=next;currentScreen=to;return;}
+        if(transitioning&&finishTransition!=null)finishTransition.run();
+        final View old=currentRoot;final String from=currentScreen;
+        int dir=SudokuEngine.transitionDirection(from,to);
+        if(old==null||old==next||from.equals(to)||AnimBg.reducedMotion(this)){
+            if(old!=null&&old!=next)stage.removeView(old);
+            if(next.getParent()!=stage)stage.addView(next,new FrameLayout.LayoutParams(-1,-1));
+            next.setTranslationX(0);next.setAlpha(1f);
+            currentRoot=next;currentScreen=to;return;
+        }
+        transitioning=true;currentRoot=next;currentScreen=to;
+        stage.addView(next,new FrameLayout.LayoutParams(-1,-1));
+        int w=stage.getWidth()>0?stage.getWidth():getResources().getDisplayMetrics().widthPixels;
+        next.setTranslationX(SudokuEngine.transitionInOffset(dir,w));next.setAlpha(0.55f);
+        next.setLayerType(View.LAYER_TYPE_HARDWARE,null);
+        old.setLayerType(View.LAYER_TYPE_HARDWARE,null);
+        android.view.animation.Interpolator ease=new android.view.animation.PathInterpolator(0.22f,1f,0.36f,1f);
+        final boolean[] done={false};
+        finishTransition=()->{
+            if(done[0])return;done[0]=true;
+            next.animate().cancel();old.animate().cancel();
+            stage.removeView(old);
+            next.setTranslationX(0);next.setAlpha(1f);
+            next.setLayerType(View.LAYER_TYPE_NONE,null);
+            old.setTranslationX(0);old.setAlpha(1f);
+            old.setLayerType(View.LAYER_TYPE_NONE,null);
+            transitioning=false;finishTransition=null;
+        };
+        old.animate().translationX(SudokuEngine.transitionOutOffset(dir,w)).alpha(0.55f)
+            .setDuration(SudokuEngine.TRANSITION_MS).setInterpolator(ease).start();
+        next.animate().translationX(0).alpha(1f)
+            .setDuration(SudokuEngine.TRANSITION_MS).setInterpolator(ease)
+            .withEndAction(()->{if(finishTransition!=null)finishTransition.run();}).start();
     }
     @Override protected void onDestroy(){handler.removeCallbacks(ticker);exec.shutdownNow();sound.release();super.onDestroy();}
     // View haptic feedback needs no VIBRATE permission (the app stays zero-permission).
@@ -107,40 +170,128 @@ public class MainActivity extends Activity {
     void wrongVibrate(){vibrate(140);}
     void sfx(String n){sound.play(n);}
 
+
+    /** Slow premium background animation: drifting translucent numbers,
+     *  twinkling stars and a slowly shifting colour glow. Pure onDraw —
+     *  no layout shift, tiles/pad colours untouched. ~20fps, stops when
+     *  detached/backgrounded, static when animator scale is 0. */
+    static final class AnimBg{
+        // x,y,scale,speed,phase,value,type(0 number,1 star,2 dot)
+        static final float[][] EL=new float[34][7];
+        static{
+            Random r=new Random(20261229L);
+            for(int i=0;i<EL.length;i++){
+                EL[i][0]=r.nextFloat();EL[i][1]=r.nextFloat();
+                EL[i][2]=.5f+r.nextFloat();EL[i][3]=.004f+r.nextFloat()*.010f;
+                EL[i][4]=r.nextFloat()*6.283f;EL[i][5]=1+r.nextInt(15);
+                EL[i][6]=i%3;
+            }
+        }
+        static int lerp(int a,int b,float t){
+            int r=(int)(Color.red(a)+(Color.red(b)-Color.red(a))*t);
+            int g=(int)(Color.green(a)+(Color.green(b)-Color.green(a))*t);
+            int bl=(int)(Color.blue(a)+(Color.blue(b)-Color.blue(a))*t);
+            return Color.rgb(r,g,bl);
+        }
+        static boolean reducedMotion(Context c){
+            try{
+                return android.provider.Settings.Global.getFloat(
+                    c.getContentResolver(),
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f;
+            }catch(Exception e){return false;}
+        }
+        /** Position of element i at time now (fractions of w/h) — pure,
+         *  frame-rate independent; used by previews/tests. */
+        static float[] pos(int i,long now){
+            float[] e=EL[i];double sec=now/1000.0;
+            float x=(float)(e[0]+Math.sin(sec*e[3]*6.283+e[4])*.035);
+            float y=(float)((e[1]-sec*e[3])%1.15);if(y<-.08f)y+=1.15f;
+            return new float[]{x,y};
+        }
+        static void draw(Canvas cv,float w,float h,long now,boolean light,Paint p){
+            double sec=now/1000.0;
+            // slowly moving colour glows
+            float gx1=w*(.85f+.10f*(float)Math.sin(sec*.05));
+            float gy1=h*(.08f+.05f*(float)Math.cos(sec*.04));
+            float gx2=w*(.05f+.08f*(float)Math.cos(sec*.045+2));
+            float gy2=h*(.90f+.04f*(float)Math.sin(sec*.055+1));
+            for(int i=4;i>=1;i--){
+                p.setColor(light?0x10FFFFFF:0x143D5AFE);
+                cv.drawCircle(gx1,gy1,w*.11f*i,p);
+                p.setColor(light?0x0CFFFFFF:0x121393F6);
+                cv.drawCircle(gx2,gy2,w*.12f*i,p);
+            }
+            p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);
+            for(int i=0;i<EL.length;i++){
+                float[] e=EL[i];float[] xy=pos(i,now);
+                float x=xy[0]*w,y=xy[1]*h;
+                float tw=.55f+.45f*(float)Math.sin(sec*.7+e[4]);
+                if(e[6]==0){
+                    p.setColor(Color.argb((int)((light?20:27)*tw),255,255,255));
+                    p.setTextSize(w*.046f*e[2]);
+                    cv.drawText(String.valueOf((int)e[5]),x,y,p);
+                }else if(e[6]==1){
+                    p.setColor(Color.argb((int)(120*tw),255,233,120));
+                    p.setTextSize(w*.028f*e[2]);
+                    cv.drawText("\u2726",x,y,p);
+                }else{
+                    p.setColor(Color.argb((int)(110*tw),255,255,255));
+                    cv.drawCircle(x,y,1.5f*e[2]+1f,p);
+                }
+            }
+            p.setAlpha(255);
+        }
+        static int[] shifted(int[] base,int[] alt,long now){
+            float t=.5f+.5f*(float)Math.sin(now/14000.0);
+            int[] out=new int[base.length];
+            for(int i=0;i<base.length;i++)out[i]=lerp(base[i],alt[Math.min(i,alt.length-1)],t);
+            return out;
+        }
+    }
     static class Bg extends FrameLayout{
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private final float[][] stars=new float[70][3];
         Bg(Context c){super(c);setWillNotDraw(false);Random r=new Random(42);for(int i=0;i<stars.length;i++){stars[i][0]=r.nextFloat();stars[i][1]=r.nextFloat();stars[i][2]=1+r.nextFloat()*3;}}
+        boolean visible=true;
+        @Override protected void onWindowVisibilityChanged(int v){super.onWindowVisibilityChanged(v);visible=v==View.VISIBLE;if(visible)invalidate();}
         @Override protected void onDraw(Canvas cv){
+            boolean reduced=AnimBg.reducedMotion(getContext());
+            long now=reduced?0:System.currentTimeMillis();
             p.setAlpha(255);p.setColor(Color.WHITE);
-            p.setShader(new LinearGradient(0,0,getWidth(),getHeight(),new int[]{0xFF2B386B,0xFF223266,0xFF1B2857,0xFF16224C},null,Shader.TileMode.CLAMP));
+            int[] cols=AnimBg.shifted(new int[]{0xFF2B386B,0xFF223266,0xFF1B2857,0xFF16224C},
+                new int[]{0xFF24306B,0xFF1E2A66,0xFF251B57,0xFF1B164C},now);
+            p.setShader(new LinearGradient(0,0,getWidth(),getHeight(),cols,null,Shader.TileMode.CLAMP));
             cv.drawRect(0,0,getWidth(),getHeight(),p);p.setShader(null);
-            p.setColor(0x223D5AFE);cv.drawCircle(getWidth()*.85f,getHeight()*.08f,getWidth()*.45f,p);
-            p.setColor(0x1A1393F6);cv.drawCircle(getWidth()*.05f,getHeight()*.9f,getWidth()*.5f,p);
-            for(float[] s:stars){p.setColor(0x88FFFFFF);cv.drawCircle(s[0]*getWidth(),s[1]*getHeight(),s[2],p);}
-            p.setColor(0x18FFFFFF);p.setTextSize(getWidth()*.22f);p.setTypeface(Typeface.DEFAULT_BOLD);
-            cv.drawText("9",getWidth()*.78f,getHeight()*.32f,p);cv.drawText("5",getWidth()*.02f,getHeight()*.62f,p);
+            AnimBg.draw(cv,getWidth(),getHeight(),now,false,p);
             super.onDraw(cv);
+            if(!reduced&&visible&&isAttachedToWindow())postInvalidateDelayed(50);
         }
     }
     static class BlueBg extends FrameLayout{
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG); final boolean night;
         BlueBg(Context c,boolean night){super(c);setWillNotDraw(false);this.night=night;}
+        boolean visible=true;
+        @Override protected void onWindowVisibilityChanged(int v){super.onWindowVisibilityChanged(v);visible=v==View.VISIBLE;if(visible)invalidate();}
         @Override protected void onDraw(Canvas cv){
             // Root cause of the light->dark jump after a tap: this Paint kept the
             // checker squares' low alpha, so on redraw the gradient painted at
             // ~8% over the dark window. Reset alpha/colour before the gradient.
+            boolean reduced=AnimBg.reducedMotion(getContext());
+            long now=reduced?0:System.currentTimeMillis();
             p.setAlpha(255);p.setColor(Color.WHITE);
-            int[] cols=night?new int[]{0xFF2B386B,0xFF223266,0xFF1B2857}:new int[]{0xFF19B5FE,0xFF0E9BF2,0xFF0787E8};
+            int[] cols=night
+                ?AnimBg.shifted(new int[]{0xFF2B386B,0xFF223266,0xFF1B2857},
+                    new int[]{0xFF24306B,0xFF1E2A66,0xFF251B57},now)
+                :AnimBg.shifted(new int[]{0xFF19B5FE,0xFF0E9BF2,0xFF0787E8},
+                    new int[]{0xFF14A8F5,0xFF0B8FE8,0xFF0678D8},now);
             p.setShader(new LinearGradient(0,0,0,getHeight(),cols,null,Shader.TileMode.CLAMP));
             cv.drawRect(0,0,getWidth(),getHeight(),p);p.setShader(null);
             float sq=getWidth()/4f; p.setColor(0x14FFFFFF);
             for(int r=0;r<10;r++)for(int c=0;c<4;c++)if((r+c)%2==0)cv.drawRect(c*sq,r*sq,(c+1)*sq,(r+1)*sq,p);
-            // soft blurred glows (layered translucent circles)
-            for(int i=4;i>=1;i--){p.setColor(night?0x143D5AFE:0x14FFFFFF);
-                cv.drawCircle(getWidth()*.9f,getHeight()*.05f,getWidth()*.11f*i,p);
-                cv.drawCircle(getWidth()*.05f,getHeight()*.92f,getWidth()*.12f*i,p);}
+            // slow drifting numbers / stars / colour glow behind the board
+            AnimBg.draw(cv,getWidth(),getHeight(),now,!night,p);
             p.setAlpha(255);
             super.onDraw(cv);
+            if(!reduced&&visible&&isAttachedToWindow())postInvalidateDelayed(50);
         }
     }
     static class LogoView extends View{
@@ -240,7 +391,7 @@ public class MainActivity extends Activity {
     void showOpening(){
         screen="opening";LogoView logo=new LogoView(this);logo.setFitsSystemWindows(true);
         logo.setOnClickListener(v->{if(!splashDone){splashDone=true;showHome();}});
-        setContentView(logo);
+        transitionTo(logo);
         handler.postDelayed(()->{if(!splashDone&&"opening".equals(screen)){splashDone=true;showHome();}},2000);
     }
     Bg root(){Bg b=new Bg(this);b.setFitsSystemWindows(true);return b;}
@@ -307,7 +458,7 @@ public class MainActivity extends Activity {
         LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         wrap.addView(bottomNav(selected),new LinearLayout.LayoutParams(-1,dp(74)));
-        bg.addView(wrap,new FrameLayout.LayoutParams(-1,-1));setContentView(bg);
+        bg.addView(wrap,new FrameLayout.LayoutParams(-1,-1));transitionTo(bg);
     }
     String tuneLabel(String id){
         switch(id){
@@ -391,7 +542,7 @@ public class MainActivity extends Activity {
         Button how=btn("\u2753  "+t("How to Play","\u0995\u09C0\u09AD\u09BE\u09AC\u09C7 \u0996\u09C7\u09B2\u09BE\u09AC\u09C7\u09A8"),0xFF0EA5E9,0xFF6366F1,20);
         how.setOnClickListener(v->{sfx("tap");showHow();});add(l,how,compact?54:64,12);
         spacer(l,1f);
-        add(l,text("Sudoku Pro v1.0.0\n"+t("Offline \u2022 No ads \u2022 No permissions","\u0985\u09AB\u09B2\u09BE\u0987\u09A8 \u2022 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09AA\u09A8 \u09A8\u09C7\u0987 \u2022 \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09B2\u09BE\u0997\u09C7 \u09A8\u09BE"),14,0xFFC7D2FE,false),48,0);
+        add(l,text("Sudoku Pro v1.1.2\n"+t("Offline \u2022 No ads \u2022 No permissions","\u0985\u09AB\u09B2\u09BE\u0987\u09A8 \u2022 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09AA\u09A8 \u09A8\u09C7\u0987 \u2022 \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09B2\u09BE\u0997\u09C7 \u09A8\u09BE"),14,0xFFC7D2FE,false),48,0);
         setMainContent(bg,l,"more");
     }
     void showHome(){
@@ -418,7 +569,7 @@ public class MainActivity extends Activity {
         add(l,chal,compact?52:60,10);
         Button daily=btn("\uD83D\uDCC5  "+t("Daily Puzzle","\u0986\u099C\u0995\u09C7\u09B0 \u09A7\u09BE\u0981\u09A7\u09BE")+"  \u2022  \uD83D\uDD25 "+streak(),0xFF7C3AED,0xFFDB2777,19);
         daily.setOnClickListener(v->showDaily());add(l,daily,compact?50:56,16);
-        Button levels=btn("\uD83D\uDDFA  "+t("Levels","\u09B2\u09C7\u09AD\u09C7\u09B2")+"  "+completedLevels()+"/100  \u2B50 "+totalStars(),0xFF0EA5E9,0xFF6366F1,19);
+        Button levels=btn("🗺  "+t("Levels","লেভেল")+" "+(relaxed?"😌":"🏆")+"  "+completedLevels()+"/200  ⭐ "+totalStars(),0xFF0EA5E9,0xFF6366F1,19);
         levels.setOnClickListener(v->showLevels());add(l,levels,compact?50:56,10);
         spacer(l,1f);
         setMainContent(bg,l,"home");
@@ -433,36 +584,73 @@ public class MainActivity extends Activity {
         add(l,text(t("Classic Sudoku","\u0995\u09CD\u09B2\u09BE\u09B8\u09BF\u0995 \u09B8\u09C1\u09A1\u09CB\u0995\u09C1"),30,Color.WHITE,true),44,30);
         add(l,text(relaxed?t("Take your time. Mistakes never end the game.","\u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u09A8\u0964 \u09AD\u09C1\u09B2\u09C7 \u0996\u09C7\u09B2\u09BE \u09B6\u09C7\u09B7 \u09B9\u09AF\u09BC \u09A8\u09BE\u0964")
                           :t("Three hearts. Three mistakes and the game ends.","\u09A4\u09BF\u09A8\u099F\u09BF \u09B9\u09C3\u09A6\u09AF\u09BC\u0964 \u09A4\u09BF\u09A8 \u09AD\u09C1\u09B2\u09C7\u0987 \u0996\u09C7\u09B2\u09BE \u09B6\u09C7\u09B7\u0964"),15,0xFFE0E7FF,false),28,4);
+        // Board size choice: 9x9 / 12x12 / 15x15, remembered.
+        add(l,text(t("Board size","বোর্ডের আকার"),15,0xFFC7D2FE,true),24,16);
+        LinearLayout sizeRow=row();
+        for(int sz:SudokuEngine.SIZES){
+            final int fsz=sz;boolean sel=classicSize==sz;
+            Button sb=btn(sz+"×"+sz,sel?0xFFFFE93B:0xFF2A357A,sel?0xFFFFC400:0xFF1E2A66,20);
+            sb.setTextColor(sel?0xFF0B3D91:0xFFDCE6FF);
+            sb.setContentDescription(t("Board size","বোর্ডের আকার")+" "+sz+"×"+sz);
+            sb.setOnClickListener(v->{classicSize=fsz;pref.edit().putInt("classicSize",fsz).apply();sfx("tap");showMode();});
+            addW(sizeRow,sb,1,56,sz==9?0:10);
+        }
+        add(l,sizeRow,56,6);
+        add(l,text(classicSize==9?t("Numbers 1–9","সংখ্যা ১–৯"):t("Numbers 1–","সংখ্যা ১–")+classicSize,
+            13,0xFFC7D2FE,false),22,6);
         int[][] cols={{0xFF22C55E,0xFF059669},{0xFF38BDF8,0xFF2563EB},{0xFFF59E0B,0xFFEA580C},{0xFFEC4899,0xFF9333EA}};
         String[] icons={"\uD83C\uDF31","\u2B50","\uD83D\uDD25","\uD83D\uDC51"};
         for(int d=0;d<4;d++){
             final int dd=d;
             Button b=btn(icons[d]+"  "+diffName(d)+"    \u2022    "+bestText(d),cols[d][0],cols[d][1],21);
-            b.setOnClickListener(v->startNew(TYPE_CLASSIC,dd,1,""));
-            add(l,b,78,d==0?26:14);
+            b.setOnClickListener(v->startNew(TYPE_CLASSIC,dd,1,"",classicSize));
+            add(l,b,68,d==0?18:12);
         }
-        add(l,text(t("Daily and Levels use this mode too.","\u09A6\u09C8\u09A8\u09BF\u0995 \u0993 \u09B2\u09C7\u09AD\u09C7\u09B2\u09C7\u0993 \u098F\u0987 \u09AE\u09CB\u09A1 \u09AA\u09CD\u09B0\u09AF\u09CB\u099C\u09CD\u09AF\u0964"),13,0xFFC7D2FE,false),24,22);
+        add(l,text(t("Daily and Levels use this mode too. Each mode has its own levels.","দৈনিক ও লেভেলেও এই মোড প্রযোজ্য। প্রতিটি মোডের নিজস্ব লেভেল আছে।"),13,0xFFC7D2FE,false),24,18);
         setMainContent(bg,scroll(l),"home");
     }
-    String bestText(int d){int best=pref.getInt("best"+d,0);return best>0?"⏱ "+fmtTime(best):t("New","নতুন");}
-    int completedLevels(){String s=pref.getString("levelStars","");int n=0;for(char c:s.toCharArray())if(c>'0')n++;return n;}
-    int totalStars(){String s=pref.getString("levelStars","");int n=0;for(char c:s.toCharArray())if(c>='0'&&c<='3')n+=c-'0';return n;}
-    int levelStars(int lv){String s=pref.getString("levelStars","");return lv-1<s.length()?s.charAt(lv-1)-'0':0;}
+    String bestKey(int d,int sz){return sz==9?"best"+d:"best"+sz+"_"+d;}
+    String bestText(int d){return bestText(d,classicSize);}
+    String bestText(int d,int sz){int best=pref.getInt(bestKey(d,sz),0);return best>0?"⏱ "+fmtTime(best):t("New","নতুন");}
+    // Separate level progress per mode: Relaxed and Challenge each have
+    // their own 1-200 levels, unlocks and stars.
+    String starsKey(boolean rel){return rel?"levelStarsRelaxed":"levelStarsChallenge";}
+    String unlockedKey(boolean rel){return rel?"unlockedRelaxed":"unlockedChallenge";}
+    String starsString(boolean rel){return SudokuEngine.padStars(pref.getString(starsKey(rel),""),SudokuEngine.MAX_LEVEL);}
+    int unlockedLevels(boolean rel){
+        return SudokuEngine.unlockedFor(starsString(rel),pref.getInt(unlockedKey(rel),1),SudokuEngine.MAX_LEVEL);
+    }
+    int completedLevels(){return completedLevels(relaxed);}
+    int completedLevels(boolean rel){String s=starsString(rel);int n=0;for(char c:s.toCharArray())if(c>'0')n++;return n;}
+    int totalStars(){return totalStars(relaxed);}
+    int totalStars(boolean rel){String s=starsString(rel);int n=0;for(char c:s.toCharArray())if(c>='0'&&c<='3')n+=c-'0';return n;}
+    int levelStars(int lv){String s=starsString(relaxed);return lv>=1&&lv<=s.length()?s.charAt(lv-1)-'0':0;}
 
-    void startNew(int tp,int diff,int lv,String date){
+    void startNew(int tp,int diff,int lv,String date){startNew(tp,diff,lv,date,9);}
+    void startNew(int tp,int diff,int lv,String date,int sz){
+        final int gameSize=(tp==TYPE_CLASSIC&&SudokuEngine.isSize(sz))?sz:9;
+        final boolean gameRelaxed=relaxed;
         ProgressDialog pd=new ProgressDialog(this);pd.setMessage(t("Creating puzzle…","ধাঁধা তৈরি হচ্ছে…"));pd.setCancelable(false);pd.show();
         exec.execute(()->{
-            long seed;int d=diff;
+            long seed;int d=diff;int target=-1;
             if(tp==TYPE_DAILY){
                 String[] p=date.split("-");int y=Integer.parseInt(p[0]),m=Integer.parseInt(p[1]),day=Integer.parseInt(p[2]);
                 seed=SudokuEngine.dailySeed(y,m,day);d=SudokuEngine.dailyDifficulty(y,m,day);
-            }else if(tp==TYPE_LEVEL){seed=SudokuEngine.levelSeed(lv);d=SudokuEngine.levelDifficulty(lv);}
+            }else if(tp==TYPE_LEVEL){
+                seed=SudokuEngine.levelSeed(lv,gameRelaxed);d=SudokuEngine.levelDifficulty(lv);
+                target=SudokuEngine.levelTargetClues(lv);
+            }
             else seed=new Random().nextLong();
-            final int dd=d;SudokuEngine.Puzzle puz=SudokuEngine.generate(dd,seed);
+            final int dd=d;
+            SudokuEngine.Puzzle puz=target>0
+                ?SudokuEngine.generate(gameSize,dd,seed,target)
+                :SudokuEngine.generate(gameSize,dd,seed);
             runOnUiThread(()->{
-                pd.dismiss();type=tp;difficulty=dd;level=lv;dailyDate=date;
-                puzzle=puz.puzzle.clone();solution=puz.solution.clone();values=puzzle.clone();notes=new int[81];
-                given=new boolean[81];for(int i=0;i<81;i++)given[i]=puzzle[i]!=0;
+                pd.dismiss();type=tp;difficulty=dd;level=lv;dailyDate=date;size=gameSize;
+                puzzle=puz.puzzle.clone();solution=puz.solution.clone();values=puzzle.clone();
+                notes=new int[SudokuEngine.cells(size)];
+                given=new boolean[SudokuEngine.cells(size)];
+                for(int i=0;i<given.length;i++)given[i]=puzzle[i]!=0;
                 selected=-1;mistakes=0;hintsUsed=0;elapsed=0;score=0;paused=false;gameOver=false;won=false;
                 counted=false;rewarded=false;undoStack.clear();
                 pref.edit().putInt("saveElapsed",0).apply();
@@ -476,12 +664,13 @@ public class MainActivity extends Activity {
         e.putInt("played",pref.getInt("played",0)+1);
         e.putInt("playedD"+difficulty,pref.getInt("playedD"+difficulty,0)+1);
         e.putInt(relaxed?"playedRelaxed":"playedChallenge",pref.getInt(relaxed?"playedRelaxed":"playedChallenge",0)+1);
+        e.putInt("playedS"+size,pref.getInt("playedS"+size,0)+1);
         e.apply();
     }
     String titleForGame(){
         if(type==TYPE_DAILY)return "📅 "+t("Daily","আজকের")+" • "+diffName(difficulty);
         if(type==TYPE_LEVEL)return "🗺 "+t("Level","লেভেল")+" "+level+" • "+diffName(difficulty);
-        return diffName(difficulty)+" • "+(relaxed?t("Relaxed","আরাম"):t("Challenge","চ্যালেঞ্জ"));
+        return size+"×"+size+" • "+diffName(difficulty)+" • "+(relaxed?t("Relaxed","আরাম"):t("Challenge","চ্যালেঞ্জ"));
     }
     Button iconBtn(String label,int c1,int c2,float sp){
         Button b=btn(label,c1,c2,sp);b.setBackground(grad(c1,c2,12,0));return b;
@@ -495,6 +684,9 @@ public class MainActivity extends Activity {
         int screenW=getResources().getDisplayMetrics().widthPixels;
         int screenH=getResources().getDisplayMetrics().heightPixels;
         boolean compact=screenHdp()<720;
+        // v1.1.2: header+board+pad are ONE group vertically centred —
+        // equal flexible space above and below, no big gap in the middle.
+        spacer(l,1f);
         // Row 1: game sounds | timer pill | night. The speaker toggles game
         // sounds ONLY — the background tune keeps playing either way.
         LinearLayout top=row();
@@ -543,27 +735,34 @@ public class MainActivity extends Activity {
         Button pause=iconBtn("\u275A\u275A",0xFF0B63CE,0xFF083B7A,14);pause.setOnClickListener(v->pauseGame());
         addW(info,pause,0,42,8);pause.getLayoutParams().width=dp(48);
         add(l,info,42,2);
-        board=new BoardView(this);board.values=values;board.solution=solution;board.notes=notes;board.given=given;
+        board=new BoardView(this);board.setSize(size);board.values=values;board.solution=solution;board.notes=notes;board.given=given;
         board.selected=selected;board.autoCheck=pref.getBoolean("autocheck",true);board.highlight=pref.getBoolean("highlight",true);board.paused=false;board.night=night;
         board.listener=idx->{if(paused||gameOver||won)return;selected=idx;board.selected=idx;sfx("tap");vibrate(8);board.invalidate();refreshPad();};
         int padH=compact?50:56;
-        int reserved=dp(56+4+60+2+42+6+24+6+padH*2+8+24);
+        int reserved=dp(56+4+60+2+42+6+24+6+padH*2+8+32);
         int boardSize=SudokuEngine.boardSizePx(screenW-dp(24),screenH,reserved,dp(440));
         LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(boardSize,boardSize);blp.topMargin=dp(6);blp.gravity=Gravity.CENTER_HORIZONTAL;
         l.addView(board,blp);
-        spacer(l,1f);
         msgText=text(t("Tap a cell, then a number","\u0998\u09B0 \u099B\u09C1\u0981\u09AF\u09BC\u09C7 \u09B8\u0982\u0996\u09CD\u09AF\u09BE \u09AC\u09C7\u099B\u09C7 \u09A8\u09BF\u09A8"),14,Color.WHITE,true);add(l,msgText,24,4);
-        // one-hand yellow pad: centred, ~65% of screen width, 1-5 / 6-9+rubber
-        int padWidth=SudokuEngine.padWidthPx(screenW);
-        for(int r=0;r<2;r++){
+        // Yellow pad: 9x9 keeps the one-hand ~65% pad (1-5 / 6-9+rubber);
+        // 12x12 / 15x15 use a wider 8-column pad so 1-12 / 1-15 + rubber
+        // still fit in 2 rows on one screen.
+        Arrays.fill(numBtns,null);
+        int cols=SudokuEngine.padColumns(size);
+        int padWidth=size==9?SudokuEngine.padWidthPx(screenW):screenW-dp(24);
+        int[] padVals=SudokuEngine.padValues(size);
+        int rows=(padVals.length+cols-1)/cols;
+        for(int r=0;r<rows;r++){
             LinearLayout pad=row();
-            for(int c=0;c<5;c++){
-                if(r==1&&c==4){
+            for(int c=0;c<cols;c++){
+                int idx=r*cols+c;if(idx>=padVals.length)break;
+                final int num=padVals[idx];
+                if(num==0){
                     EraserView er=new EraserView(this);
-                    er.setOnClickListener(v->erase());addW(pad,er,1,padH,7);
+                    er.setOnClickListener(v->erase());addW(pad,er,1,padH,c==0?0:7);
                 }else{
-                    final int num=r*5+c+1;
-                    Button b=iconBtn(String.valueOf(num),0xFFFFE93B,0xFFFFC400,26);b.setTextColor(0xFFC2540A);
+                    Button b=iconBtn(String.valueOf(num),0xFFFFE93B,0xFFFFC400,num>=10?21:26);
+                    b.setTextColor(0xFFC2540A);b.setSingleLine(true);b.setPadding(dp(1),0,dp(1),0);
                     b.setOnClickListener(v->place(num));numBtns[num]=b;addW(pad,b,1,padH,c==0?0:7);
                 }
             }
@@ -571,11 +770,12 @@ public class MainActivity extends Activity {
             plp.topMargin=dp(r==0?6:7);plp.gravity=Gravity.CENTER_HORIZONTAL;
             l.addView(pad,plp);
         }
+        spacer(l,1f);
         frame.addView(l,new FrameLayout.LayoutParams(-1,-1));
         confetti=new ConfettiView(this);frame.addView(confetti,new FrameLayout.LayoutParams(-1,-1));
         pauseOverlay=buildPauseOverlay();pauseOverlay.setVisibility(View.GONE);
         frame.addView(pauseOverlay,new FrameLayout.LayoutParams(-1,-1));
-        bg.addView(frame);setContentView(bg);refreshPad();
+        bg.addView(frame);transitionTo(bg);refreshPad();
         if(paused)showPauseOverlay();
     }
     View buildPauseOverlay(){
@@ -594,6 +794,7 @@ public class MainActivity extends Activity {
         restartB.setOnClickListener(v->{hidePauseOverlay();restart();});add(card,restartB,54,12);
         Button home=btn("\uD83C\uDFE0  "+t("Home","\u09B9\u09CB\u09AE"),0xFF334155,0xFF1E293B,18);
         home.setOnClickListener(v->{saveGame();hidePauseOverlay();showHome();});add(card,home,56,12);
+        pauseCard=card;
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(300),-2,Gravity.CENTER);
         lp.leftMargin=dp(24);lp.rightMargin=dp(24);
         ov.addView(card,lp);
@@ -603,14 +804,24 @@ public class MainActivity extends Activity {
         if(pauseOverlay==null)return;
         if(pauseTimeText!=null)pauseTimeText.setText(t("Time: ","\u09B8\u09AE\u09AF\u09BC: ")+fmtTime(elapsed));
         pauseOverlay.setVisibility(View.VISIBLE);pauseOverlay.setAlpha(0f);
-        pauseOverlay.animate().alpha(1f).setDuration(180).start();
+        pauseOverlay.animate().alpha(1f).setDuration(220).start();
+        if(pauseCard!=null&&!AnimBg.reducedMotion(this)){
+            pauseCard.setAlpha(0f);pauseCard.setTranslationY(dp(28));
+            pauseCard.animate().alpha(1f).translationY(0).setDuration(280)
+                .setInterpolator(new android.view.animation.PathInterpolator(0.22f,1f,0.36f,1f)).start();
+        }
         if(Build.VERSION.SDK_INT>=31&&gameContent!=null){
             gameContent.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(18f,18f,Shader.TileMode.CLAMP));
         }
     }
     void hidePauseOverlay(){
         paused=false;
-        if(pauseOverlay!=null)pauseOverlay.setVisibility(View.GONE);
+        if(pauseOverlay!=null){
+            final View ov=pauseOverlay;
+            if(AnimBg.reducedMotion(this)){ov.setVisibility(View.GONE);ov.setAlpha(1f);}
+            else ov.animate().alpha(0f).setDuration(140)
+                .withEndAction(()->{ov.setVisibility(View.GONE);ov.setAlpha(1f);}).start();
+        }
         if(Build.VERSION.SDK_INT>=31&&gameContent!=null)gameContent.setRenderEffect(null);
         if(board!=null){board.paused=false;board.invalidate();}
     }
@@ -630,19 +841,23 @@ public class MainActivity extends Activity {
         if(heartsText!=null)heartsText.setText(heartsLabel());
         if(hintBtn!=null)hintBtn.setText("\uD83D\uDCA1 "+hintCount());
         if(coinText!=null)coinText.setText("\uD83E\uDE99 "+coins);
-        for(int n=1;n<=9;n++)if(numBtns[n]!=null){
-            int correct=0;for(int i=0;i<81;i++)if(values[i]==n&&solution[i]==n)correct++;
-            boolean done=correct>=9;
+        for(int n=1;n<=size;n++)if(numBtns[n]!=null){
+            int correct=0;for(int i=0;i<values.length;i++)if(values[i]==n&&solution[i]==n)correct++;
+            boolean done=correct>=size;
             numBtns[n].setText(done?"\u2713":String.valueOf(n));
             numBtns[n].setAlpha(done?.45f:1f);
         }
     }
     void snapshot(){undoStack.push(SudokuEngine.encode(values)+"|"+encodeNotes()+"|"+mistakes+"|"+score);if(undoStack.size()>200)undoStack.removeLast();}
-    String encodeNotes(){StringBuilder s=new StringBuilder();for(int n:notes)s.append(String.format("%03x",n));return s.toString();}
-    void decodeNotes(String s){notes=new int[81];for(int i=0;i<81&&i*3+3<=s.length();i++)notes[i]=Integer.parseInt(s.substring(i*3,i*3+3),16);}
+    String encodeNotes(){StringBuilder s=new StringBuilder();for(int n:notes)s.append(String.format(size>9?"%04x":"%03x",n));return s.toString();}
+    void decodeNotes(String s){
+        int w=size>9?4:3;notes=new int[SudokuEngine.cells(size)];
+        for(int i=0;i<notes.length&&i*w+w<=s.length();i++)
+            notes[i]=Integer.parseInt(s.substring(i*w,i*w+w),16);
+    }
     void undo(){
         if(undoStack.isEmpty()||paused||won)return;String[] p=undoStack.pop().split("\\|");
-        values=SudokuEngine.decode(p[0]);decodeNotes(p[1]);mistakes=Integer.parseInt(p[2]);if(p.length>3)score=Integer.parseInt(p[3]);gameOver=false;
+        values=SudokuEngine.decode(p[0],size);decodeNotes(p[1]);mistakes=Integer.parseInt(p[2]);if(p.length>3)score=Integer.parseInt(p[3]);gameOver=false;
         sfx("erase");saveGame();refreshPad();
     }
     void erase(){
@@ -673,30 +888,32 @@ public class MainActivity extends Activity {
         else if(!relaxed&&mistakes>=3)gameOverDialog();
     }
     List<Integer> peers(int idx){
-        Set<Integer> s=new HashSet<>();int r=idx/9,c=idx%9;
-        for(int i=0;i<9;i++){s.add(r*9+i);s.add(i*9+c);}
-        for(int i=0;i<3;i++)for(int j=0;j<3;j++)s.add((r/3*3+i)*9+c/3*3+j);
+        Set<Integer> s=new HashSet<>();int r=idx/size,c=idx%size;
+        int br=SudokuEngine.boxRows(size),bc=SudokuEngine.boxCols(size);
+        for(int i=0;i<size;i++){s.add(r*size+i);s.add(i*size+c);}
+        for(int i=0;i<br;i++)for(int j=0;j<bc;j++)s.add((r/br*br+i)*size+c/bc*bc+j);
         s.remove(idx);return new ArrayList<>(s);
     }
     int checkCompletions(int idx,int n){
-        Set<Integer> sweep=new HashSet<>();int r=idx/9,c=idx%9;boolean done=false;
+        Set<Integer> sweep=new HashSet<>();int r=idx/size,c=idx%size;boolean done=false;
+        int br=SudokuEngine.boxRows(size),bc=SudokuEngine.boxCols(size);
         boolean row=true,col=true,box=true,num=true;
-        for(int i=0;i<9;i++){if(values[r*9+i]!=solution[r*9+i])row=false;if(values[i*9+c]!=solution[i*9+c])col=false;}
-        for(int i=0;i<3;i++)for(int j=0;j<3;j++){int k=(r/3*3+i)*9+c/3*3+j;if(values[k]!=solution[k])box=false;}
-        int cnt=0;for(int v:values)if(v==n)cnt++;num=cnt==9;
-        if(row){for(int i=0;i<9;i++)sweep.add(r*9+i);done=true;}
-        if(col){for(int i=0;i<9;i++)sweep.add(i*9+c);done=true;}
-        if(box){for(int i=0;i<3;i++)for(int j=0;j<3;j++)sweep.add((r/3*3+i)*9+c/3*3+j);done=true;}
-        if(num){for(int i=0;i<81;i++)if(values[i]==n)sweep.add(i);done=true;}
+        for(int i=0;i<size;i++){if(values[r*size+i]!=solution[r*size+i])row=false;if(values[i*size+c]!=solution[i*size+c])col=false;}
+        for(int i=0;i<br;i++)for(int j=0;j<bc;j++){int k=(r/br*br+i)*size+c/bc*bc+j;if(values[k]!=solution[k])box=false;}
+        int cnt=0;for(int v:values)if(v==n)cnt++;num=cnt==size;
+        if(row){for(int i=0;i<size;i++)sweep.add(r*size+i);done=true;}
+        if(col){for(int i=0;i<size;i++)sweep.add(i*size+c);done=true;}
+        if(box){for(int i=0;i<br;i++)for(int j=0;j<bc;j++)sweep.add((r/br*br+i)*size+c/bc*bc+j);done=true;}
+        if(num){for(int i=0;i<values.length;i++)if(values[i]==n)sweep.add(i);done=true;}
         if(done){board.triggerSweep(sweep);sfx("complete");vibrate(35);}
         int units=(row?1:0)+(col?1:0)+(box?1:0)+(num?1:0);
         return units;
     }
-    boolean isSolved(){for(int i=0;i<81;i++)if(values[i]!=solution[i])return false;return true;}
+    boolean isSolved(){for(int i=0;i<values.length;i++)if(values[i]!=solution[i])return false;return true;}
     void hint(){
         if(paused||won||gameOver)return;
         int target=(selected>=0&&!given[selected]&&values[selected]!=solution[selected])?selected:-1;
-        if(target<0){List<Integer> open=new ArrayList<>();for(int i=0;i<81;i++)if(values[i]!=solution[i])open.add(i);if(open.isEmpty())return;target=open.get(new Random().nextInt(open.size()));}
+        if(target<0){List<Integer> open=new ArrayList<>();for(int i=0;i<values.length;i++)if(values[i]!=solution[i])open.add(i);if(open.isEmpty())return;target=open.get(new Random().nextInt(open.size()));}
         int cost=hintsUsed==0?0:20;
         if(coins<cost){msgText.setText(t("Need 20 coins for a hint","ইঙ্গিতের জন্য ২০ কয়েন লাগবে"));sfx("wrong");return;}
         snapshot();coins-=cost;hintsUsed++;score=SudokuEngine.applyScore(score,-SudokuEngine.hintPenalty());selected=target;values[target]=solution[target];notes[target]=0;
@@ -712,7 +929,7 @@ public class MainActivity extends Activity {
         paused=true;elapsed=SudokuEngine.timerAfterPause(elapsed);saveGame();sfx("tap");showPauseOverlay();
     }
     void restart(){
-        values=puzzle.clone();notes=new int[81];mistakes=0;hintsUsed=0;elapsed=SudokuEngine.timerAfterRestart();score=0;paused=false;gameOver=false;won=false;undoStack.clear();selected=-1;
+        values=puzzle.clone();notes=new int[SudokuEngine.cells(size)];mistakes=0;hintsUsed=0;elapsed=SudokuEngine.timerAfterRestart();score=0;paused=false;gameOver=false;won=false;undoStack.clear();selected=-1;
         pref.edit().putInt("saveElapsed",0).apply();
         saveGame();showGame();
     }
@@ -727,7 +944,9 @@ public class MainActivity extends Activity {
             pref.edit().putInt("coins",coins).putInt("coinsSpent",pref.getInt("coinsSpent",0)+50).apply();
             saveGame();refreshPad();msgText.setText(t("Extra life! One mistake left.","অতিরিক্ত সুযোগ! আর একটি ভুল বাকি।"));
         });
-        b.show();
+        AlertDialog dlg=b.create();
+        if(dlg.getWindow()!=null)dlg.getWindow().setWindowAnimations(R.style.PremiumDialogAnim);
+        dlg.show();
     }
     void winGame(){
         if(won)return;won=true;score=SudokuEngine.applyScore(score,SudokuEngine.winBonus(difficulty,mistakes,hintsUsed,elapsed));
@@ -739,14 +958,17 @@ public class MainActivity extends Activity {
         e.putInt("won",pref.getInt("won",0)+1);
         e.putInt("wonD"+difficulty,pref.getInt("wonD"+difficulty,0)+1);
         e.putInt(relaxed?"wonRelaxed":"wonChallenge",pref.getInt(relaxed?"wonRelaxed":"wonChallenge",0)+1);
-        int best=pref.getInt("best"+difficulty,0);if(best==0||elapsed<best)e.putInt("best"+difficulty,elapsed);
+        e.putInt("wonS"+size,pref.getInt("wonS"+size,0)+1);
+        String bk=bestKey(difficulty,size);
+        int best=pref.getInt(bk,0);if(best==0||elapsed<best)e.putInt(bk,elapsed);
         e.putLong("totalWinTime",pref.getLong("totalWinTime",0)+elapsed);
         if(type==TYPE_LEVEL){
-            char[] arr=new char[100];Arrays.fill(arr,'0');String old=pref.getString("levelStars","");
-            for(int i=0;i<Math.min(100,old.length());i++)arr[i]=old.charAt(i);
-            if(stars>arr[level-1]-'0')arr[level-1]=(char)('0'+stars);
-            e.putString("levelStars",new String(arr));
-            e.putInt("unlockedLevel",Math.max(pref.getInt("unlockedLevel",1),Math.min(100,level+1)));
+            // Stars/unlock go to THIS mode's own level set only.
+            char[] arr=starsString(relaxed).toCharArray();
+            if(level>=1&&level<=arr.length&&stars>arr[level-1]-'0')arr[level-1]=(char)('0'+stars);
+            e.putString(starsKey(relaxed),new String(arr));
+            e.putInt(unlockedKey(relaxed),
+                Math.max(pref.getInt(unlockedKey(relaxed),1),Math.min(SudokuEngine.MAX_LEVEL,level+1)));
         }
         if(type==TYPE_DAILY&&!dailyDate.isEmpty()){
             Set<String> done=new HashSet<>(pref.getStringSet("dailyDone",new HashSet<>()));
@@ -774,10 +996,12 @@ public class MainActivity extends Activity {
             AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("🏆 "+t("You Win!","আপনি জিতেছেন!"))
                 .setMessage(starStr+"\n"+t("SCORE","\u09B8\u09CD\u0995\u09CB\u09B0")+" "+score+"\n\u23F1 "+fmtTime(elapsed)+"  \u2022  \u274C "+mistakes+"  \u2022  \uD83D\uDCA1 "+hintsUsed+"\n\uD83E\uDE99 +"+reward)
                 .setNegativeButton(t("Home","হোম"),(d,w)->showHome());
-            if(type==TYPE_LEVEL&&level<100)b.setPositiveButton(t("Next Level","পরের লেভেল"),(d,w)->startNew(TYPE_LEVEL,0,level+1,""));
+            if(type==TYPE_LEVEL&&level<SudokuEngine.MAX_LEVEL)b.setPositiveButton(t("Next Level","পরের লেভেল"),(d,w)->startNew(TYPE_LEVEL,0,level+1,""));
             else if(type==TYPE_DAILY)b.setPositiveButton(t("Levels","লেভেল"),(d,w)->showLevels());
-            else b.setPositiveButton(t("New Game","নতুন খেলা"),(d,w)->startNew(TYPE_CLASSIC,difficulty,1,""));
-            b.setCancelable(false);b.show();
+            else b.setPositiveButton(t("New Game","নতুন খেলা"),(d,w)->startNew(TYPE_CLASSIC,difficulty,1,"",size));
+            b.setCancelable(false);AlertDialog dlg=b.create();
+            if(dlg.getWindow()!=null)dlg.getWindow().setWindowAnimations(R.style.PremiumDialogAnim);
+            dlg.show();
         },900);
     }
     long epochDay(String date){
@@ -789,21 +1013,25 @@ public class MainActivity extends Activity {
         if(puzzle==null||won)return;
         String s=String.join("|","1",String.valueOf(type),String.valueOf(difficulty),String.valueOf(level),relaxed?"1":"0",
             SudokuEngine.encode(puzzle),SudokuEngine.encode(solution),SudokuEngine.encode(values),encodeNotes(),
-            String.valueOf(mistakes),String.valueOf(hintsUsed),String.valueOf(elapsed),dailyDate,counted?"1":"0",rewarded?"1":"0",String.valueOf(selected),String.valueOf(score));
+            String.valueOf(mistakes),String.valueOf(hintsUsed),String.valueOf(elapsed),dailyDate,counted?"1":"0",rewarded?"1":"0",String.valueOf(selected),String.valueOf(score),String.valueOf(size));
         pref.edit().putString("save",s).putInt("coins",coins).putInt("saveElapsed",elapsed).apply();
     }
     boolean loadGame(){
         try{
             String[] p=pref.getString("save","").split("\\|",-1);if(p.length<16)return false;
             type=Integer.parseInt(p[1]);difficulty=Integer.parseInt(p[2]);level=Integer.parseInt(p[3]);relaxed=p[4].equals("1");
-            puzzle=SudokuEngine.decode(p[5]);solution=SudokuEngine.decode(p[6]);values=SudokuEngine.decode(p[7]);decodeNotes(p[8]);
+            size=p.length>17?Integer.parseInt(p[17]):9;
+            if(!SudokuEngine.isSize(size))size=9;
+            puzzle=SudokuEngine.decode(p[5],size);solution=SudokuEngine.decode(p[6],size);
+            values=SudokuEngine.decode(p[7],size);decodeNotes(p[8]);
             mistakes=Integer.parseInt(p[9]);hintsUsed=Integer.parseInt(p[10]);
             elapsed=SudokuEngine.timerAfterContinue(Integer.parseInt(p[11]),pref.getInt("saveElapsed",0));
             dailyDate=p[12];
             counted=p[13].equals("1");rewarded=p[14].equals("1");selected=Integer.parseInt(p[15]);
-            given=new boolean[81];for(int i=0;i<81;i++)given[i]=puzzle[i]!=0;
+            given=new boolean[SudokuEngine.cells(size)];
+            for(int i=0;i<given.length;i++)given[i]=puzzle[i]!=0;
             if(p.length>16)score=Integer.parseInt(p[16]);
-            else{score=0;for(int i=0;i<81;i++)if(!given[i]&&values[i]!=0&&values[i]==solution[i])score+=SudokuEngine.pointsCorrect(difficulty);}
+            else{score=0;for(int i=0;i<given.length;i++)if(!given[i]&&values[i]!=0&&values[i]==solution[i])score+=SudokuEngine.pointsCorrect(difficulty);}
             paused=false;won=false;gameOver=!relaxed&&mistakes>=3;undoStack.clear();coins=pref.getInt("coins",coins);
             return true;
         }catch(Exception e){return false;}
@@ -859,16 +1087,18 @@ public class MainActivity extends Activity {
     }
     void showLevels(){
         inGame=false;screen="levels";Bg bg=root();LinearLayout l=col(18);header(l,"🗺 "+t("Levels","লেভেল"));modeChips(l,()->showLevels());
-        int unlocked=pref.getInt("unlockedLevel",1);
-        add(l,text("⭐ "+totalStars()+"/300   •   "+t("Unlocked","খোলা")+": "+unlocked+"/100",17,0xFFFDE68A,true),32,12);
-        for(int r=0;r<20;r++){
+        int unlocked=unlockedLevels(relaxed);
+        add(l,text((relaxed?"😌 ":"🏆 ")+"⭐ "+totalStars()+"/600   •   "+t("Unlocked","খোলা")+": "+unlocked+"/200",17,0xFFFDE68A,true),32,12);
+        for(int r=0;r<40;r++){
             LinearLayout rr=row();
             for(int c=0;c<5;c++){
                 final int lv=r*5+c+1;int st=levelStars(lv);boolean open=lv<=unlocked;
                 String label=open?lv+"\n"+(st==3?"★★★":st==2?"★★☆":st==1?"★☆☆":"☆☆☆"):"🔒";
                 int d=SudokuEngine.levelDifficulty(lv);
-                int[][] cols={{0xFF22C55E,0xFF059669},{0xFF38BDF8,0xFF2563EB},{0xFFF59E0B,0xFFEA580C},{0xFFEC4899,0xFF9333EA}};
-                Button b=btn(label,open?cols[d][0]:0xFF334155,open?cols[d][1]:0xFF1E293B,14);
+                int[][] cols={{0xFF22C55E,0xFF059669},{0xFF38BDF8,0xFF2563EB},{0xFFF59E0B,0xFFEA580C},{0xFFEC4899,0xFF9333EA},
+                    {0xFF14B8A6,0xFF0F766E},{0xFF8B5CF6,0xFF6D28D9},{0xFFEF4444,0xFFB91C1C},{0xFFF59E0B,0xFFB45309}};
+                int band=lv<=100?d:4+Math.min(3,(lv-101)/25);
+                Button b=btn(label,open?cols[band][0]:0xFF334155,open?cols[band][1]:0xFF1E293B,14);
                 if(open)b.setOnClickListener(v->startNew(TYPE_LEVEL,0,lv,""));else b.setAlpha(.55f);
                 addW(rr,b,1,62,c==0?0:7);
             }
@@ -960,7 +1190,9 @@ public class MainActivity extends Activity {
             {"\uD83D\uDD25 "+t("Streak","\u09A7\u09BE\u09B0\u09BE\u09AC\u09BE\u09B9\u09BF\u0995\u09A4\u09BE"),streak()+" / "+pref.getInt("bestStreak",0)},
             {"\uD83E\uDE99 "+t("Coins","\u0995\u09AF\u09BC\u09C7\u09A8"),String.valueOf(coins)},
             {"\uD83D\uDCA1 "+t("Hints","\u0987\u0999\u09CD\u0997\u09BF\u09A4"),String.valueOf(pref.getInt("hints",0))},
-            {"\u2B50 "+t("Level stars","\u09B2\u09C7\u09AD\u09C7\u09B2 \u09A4\u09BE\u09B0\u09BE"),totalStars()+"/300"}
+            {"\u2B50 "+t("Level stars R/C","\u09B2\u09C7\u09AD\u09C7\u09B2 \u09A4\u09BE\u09B0\u09BE"),totalStars(true)+"/"+totalStars(false)},
+            {"12×12 "+t("won","জয়"),String.valueOf(pref.getInt("wonS12",0))},
+            {"15×15 "+t("won","জয়"),String.valueOf(pref.getInt("wonS15",0))}
         };
         for(int i=0;i<mini.length;i+=2){
             LinearLayout rr=row();
@@ -995,7 +1227,7 @@ public class MainActivity extends Activity {
         toggleRow(l,"📳 "+t("Vibration","কম্পন"),"vib",true,null);
         toggleRow(l,"✓ "+t("Auto-check mistakes","ভুল স্বয়ংক্রিয় দেখান"),"autocheck",true,null);
         toggleRow(l,"✦ "+t("Highlight row / column / box","সারি / কলাম / বাক্স দেখান"),"highlight",true,null);
-        add(l,text("Sudoku Pro v1.0.0\n"+t("Offline • No ads • No permissions","অফলাইন • বিজ্ঞাপন নেই • অনুমতি লাগে না"),14,0xFFC7D2FE,false),48,20);
+        add(l,text("Sudoku Pro v1.1.2\n"+t("Offline • No ads • No permissions","অফলাইন • বিজ্ঞাপন নেই • অনুমতি লাগে না"),14,0xFFC7D2FE,false),48,20);
         setMainContent(bg,scroll(l),"more");
     }
     void showHow(){
@@ -1008,7 +1240,8 @@ public class MainActivity extends Activity {
             "• 😌 আরাম মোডে ভুলে খেলা শেষ হয় না।\n"+
             "• 🏆 চ্যালেঞ্জ মোডে ৩টি ভুলেই খেলা শেষ — ৫০ কয়েনে অতিরিক্ত সুযোগ নেওয়া যায়।\n"+
             "• 📅 প্রতিদিনের ধাঁধা শেষ করে ধারাবাহিকতা বাড়ান।\n"+
-            "• 🗺 লেভেল শেষ করে তারা ও কয়েন জিতুন, পরের লেভেল খুলুন।\n\n"+
+            "• 🗺 লেভেল শেষ করে তারা ও কয়েন জিতুন, পরের লেভেল খুলুন। আরাম ও চ্যালেঞ্জ — প্রতিটি মোডের নিজস্ব ২০০ লেভেল।\n"+
+            "• ক্লাসিক মোডে বোর্ড ৯×৯, ১২×১২ (সংখ্যা ১–১২) বা ১৫×১৫ (সংখ্যা ১–১৫) বেছে নিন।\n\n"+
             "ধীরে ভাবুন — প্রতিটি ধাঁধার একটিই সমাধান আছে।":
             "Fill every row, column and 3×3 box with the numbers 1–9, each exactly once.\n\n"+
             "• Tap an empty cell, then tap a number on the pad.\n"+
@@ -1017,7 +1250,8 @@ public class MainActivity extends Activity {
             "• 😌 Relaxed mode never ends on mistakes.\n"+
             "• 🏆 Challenge mode ends after 3 mistakes — buy an extra life for 50 coins.\n"+
             "• 📅 Finish the daily puzzle to grow your streak.\n"+
-            "• 🗺 Clear levels for stars and coins and unlock the next.\n\n"+
+            "• 🗺 Clear levels for stars and coins and unlock the next. Relaxed and Challenge each have their own 200 levels.\n"+
+            "• Classic board size: 9×9, 12×12 (numbers 1–12) or 15×15 (numbers 1–15).\n\n"+
             "Think slowly — every puzzle has exactly one solution.";
         TextView v=text(body,17,Color.WHITE,false);v.setGravity(Gravity.START);v.setLineSpacing(dp(6),1f);
         v.setBackground(grad(0xFF312E81,0xFF581C87,18,0xFF818CF8));v.setPadding(dp(18),dp(18),dp(18),dp(18));
@@ -1027,6 +1261,7 @@ public class MainActivity extends Activity {
         setMainContent(bg,scroll(l),"more");
     }
     void handleBack(){
+        if(transitioning)return;
         switch(SudokuEngine.backAction(screen,inGame)){
             case SudokuEngine.BACK_PAUSE_POPUP: pauseGame(); break;
             case SudokuEngine.BACK_SKIP_OPENING:

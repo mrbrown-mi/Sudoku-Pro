@@ -71,6 +71,11 @@ public class EngineTest{
         check(SudokuEngine.boardSizePx(1000,2200,900,1200)==1000,"board width-limited tall phone");
         check(SudokuEngine.boardSizePx(1000,1500,900,1200)==600,"board height-limited short phone fits");
         check(SudokuEngine.boardSizePx(1000,2200,900,800)==800,"board max cap");
+        // v1.1.2 centred play group: equal space above/below, none when full
+        check(SudokuEngine.centredSpacerPx(800,660)==70,"centred tall phone spacer");
+        check(SudokuEngine.centredSpacerPx(800,660)*2+660==800,"centred group fills height exactly");
+        check(SudokuEngine.centredSpacerPx(640,640)==0,"centred short phone no spacer");
+        check(SudokuEngine.centredSpacerPx(600,660)==0,"centred overflow no negative spacer");
         // v1.3 timer transitions: pause/resume/Home/Continue keep exact time
         check(SudokuEngine.timerAfterTick(65,true,false,false,false)==66,"timer ticks while playing");
         check(SudokuEngine.timerAfterTick(65,true,true,false,false)==65,"timer frozen while paused");
@@ -163,6 +168,122 @@ public class EngineTest{
             double[] st=wavStats("assets/"+SoundFx.sfxAsset(fx));
             check(st[0]>0.05,"sfx "+fx+" audible");
         }
+        // ---- v1.1.0: 12x12 / 15x15 generation, uniqueness, timing ----
+        for(int size:new int[]{12,15}){
+            check(SudokuEngine.boxRows(size)==3&&SudokuEngine.boxCols(size)==size/3,"box dims "+size);
+            for(int d=0;d<4;d++){
+                long gt=System.currentTimeMillis();
+                SudokuEngine.Puzzle bp=SudokuEngine.generate(size,d,20261229L+size*100+d);
+                long gms=System.currentTimeMillis()-gt;
+                System.out.println("gen "+size+"x"+size+" d"+d+" clues="+bp.clues
+                    +"/"+SudokuEngine.targetClues(size,d)+" ms="+gms);
+                check(bp.size==size&&bp.puzzle.length==size*size,"big puzzle shape "+size+" d"+d);
+                check(SudokuEngine.isValidComplete(size,bp.solution),"big solution valid "+size+" d"+d);
+                check(SudokuEngine.countSolutions(size,bp.puzzle,2)==1,"big unique "+size+" d"+d);
+                check(bp.clues>=SudokuEngine.targetClues(size,d)
+                    &&bp.clues<=SudokuEngine.targetClues(size,d)+12,
+                    "big clues range "+size+" d"+d+" got "+bp.clues);
+                for(int i=0;i<bp.puzzle.length;i++)
+                    check(bp.puzzle[i]==0||bp.puzzle[i]==bp.solution[i],"big given matches "+size);
+                check(gms<6000,"big generation bounded "+size+" d"+d+" ms="+gms);
+                // encode/decode roundtrip incl. two-digit values
+                check(Arrays.equals(SudokuEngine.decode(SudokuEngine.encode(bp.solution),size),bp.solution),
+                    "big encode roundtrip "+size);
+            }
+            // pad completeness: 1..size plus rubber, no duplicates
+            int[] pad=SudokuEngine.padValues(size);
+            check(pad.length==size+1&&pad[size]==0,"pad rubber last "+size);
+            boolean[] seen=new boolean[size+1];
+            for(int i=0;i<size;i++){check(pad[i]>=1&&pad[i]<=size&&!seen[pad[i]],"pad value "+size+" "+pad[i]);seen[pad[i]]=true;}
+            check(SudokuEngine.padColumns(size)==8,"big pad 8 columns "+size);
+        }
+        check(SudokuEngine.padColumns(9)==5&&SudokuEngine.padValues(9).length==10,"9 pad unchanged");
+        // contradiction on big board rejected
+        int[] badBig=new int[144];badBig[0]=7;badBig[1]=7;
+        check(SudokuEngine.countSolutions(12,badBig,2)==0,"12 contradiction");
+        int[] badBox=new int[225];badBox[0]=3;badBox[2*15+4]=3; // same 3x5 box
+        check(SudokuEngine.countSolutions(15,badBox,2)==0,"15 box contradiction");
+        // ---- v1.1.0: levels 101-200 + separate mode progress ----
+        check(SudokuEngine.MAX_LEVEL==200,"max level 200");
+        check(SudokuEngine.levelDifficulty(101)==3&&SudokuEngine.levelDifficulty(200)==3,"101-200 expert");
+        check(SudokuEngine.levelTargetClues(100)==25&&SudokuEngine.levelTargetClues(101)==24
+            &&SudokuEngine.levelTargetClues(200)==23,"level clues harder after 100");
+        check(SudokuEngine.levelSeed(50,true)==SudokuEngine.levelSeed(50),"relaxed seed unchanged");
+        check(SudokuEngine.levelSeed(50,false)!=SudokuEngine.levelSeed(50,true),"challenge seed differs");
+        for(int lv:new int[]{101,150,200}){
+            for(boolean rel:new boolean[]{true,false}){
+                SudokuEngine.Puzzle lp=SudokuEngine.generate(9,SudokuEngine.levelDifficulty(lv),
+                    SudokuEngine.levelSeed(lv,rel),SudokuEngine.levelTargetClues(lv));
+                check(SudokuEngine.countSolutions(lp.puzzle,2)==1,"level unique "+lv+" rel="+rel);
+                check(lp.clues>=SudokuEngine.levelTargetClues(lv)&&lp.clues<=30,"level clues "+lv+" got "+lp.clues);
+            }
+            SudokuEngine.Puzzle lr=SudokuEngine.generate(9,3,SudokuEngine.levelSeed(lv,true),SudokuEngine.levelTargetClues(lv));
+            SudokuEngine.Puzzle lc=SudokuEngine.generate(9,3,SudokuEngine.levelSeed(lv,false),SudokuEngine.levelTargetClues(lv));
+            check(!Arrays.equals(lr.puzzle,lc.puzzle),"mode level puzzles differ "+lv);
+        }
+        // migration: his v1.0.0 state (100 finished, 111 stars, unlock capped 100)
+        StringBuilder old=new StringBuilder();
+        for(int i=0;i<100;i++)old.append(i<11?'2':'1'); // 11*2+89=111 stars
+        String[] mig=SudokuEngine.migrateLevelStars(old.toString());
+        check(mig[0].length()==200&&mig[1].length()==200,"migration pads to 200");
+        check(mig[0].substring(0,100).equals(old.toString()),"relaxed keeps all 100 levels/stars");
+        check(mig[0].substring(100).equals("0".repeat(100)),"relaxed 101-200 fresh");
+        check(mig[1].equals("0".repeat(200)),"challenge starts fresh");
+        int migStars=0;for(char c:mig[0].toCharArray())migStars+=c-'0';
+        check(migStars==111,"migration preserves 111 stars");
+        check(SudokuEngine.unlockedFor(mig[0],100,200)==101,"finishing 100 opens 101");
+        check(SudokuEngine.unlockedFor(mig[1],1,200)==1,"challenge unlock starts 1");
+        check(SudokuEngine.unlockedFor("",1,200)==1,"fresh unlock 1");
+        check(SudokuEngine.unlockedFor("111",2,200)==4,"unlock never behind finished");
+        check(SudokuEngine.unlockedFor("1".repeat(200),200,200)==200,"unlock capped 200");
+        check(SudokuEngine.padStars(null,200).length()==200,"padStars null safe");
+        check(SudokuEngine.padStars("3x1",5).equals("30100"),"padStars sanitizes");
+        // save-string size field: old 17-field save has no size (means 9),
+        // new save appends size at index 17; elapsed field unchanged.
+        String saveBig="1|0|3|1|1|"+SudokuEngine.encode(new int[225])+"|"
+            +SudokuEngine.encode(new int[225])+"|"+SudokuEngine.encode(new int[225])
+            +"|"+"0000".repeat(225)+"|0|0|77||1|0|-1|0|15";
+        check(SudokuEngine.parseSaveElapsed(saveBig)==77,"big save elapsed parses");
+        check(saveBig.split("\\|",-1)[17].equals("15"),"big save size field");
+        check(save.split("\\|",-1).length==17,"old save has no size field");
+        // ---- v1.1.1 slide+fade transition directions ----
+        check(SudokuEngine.TRANSITION_MS>=280&&SudokuEngine.TRANSITION_MS<=350,"transition duration");
+        check(SudokuEngine.transitionDirection("home","mode")==1,"home->mode forward");
+        check(SudokuEngine.transitionDirection("mode","game")==1,"mode->game forward");
+        check(SudokuEngine.transitionDirection("home","daily")==1,"home->daily forward");
+        check(SudokuEngine.transitionDirection("home","levels")==1,"home->levels forward");
+        check(SudokuEngine.transitionDirection("levels","game")==1,"levels->game forward");
+        check(SudokuEngine.transitionDirection("daily","game")==1,"daily->game forward");
+        check(SudokuEngine.transitionDirection("more","settings")==1,"more->settings forward");
+        check(SudokuEngine.transitionDirection("more","how")==1,"more->how forward");
+        check(SudokuEngine.transitionDirection("mode","home")==-1,"mode->home back");
+        check(SudokuEngine.transitionDirection("levels","home")==-1,"levels->home back");
+        check(SudokuEngine.transitionDirection("daily","home")==-1,"daily->home back");
+        check(SudokuEngine.transitionDirection("settings","more")==-1,"settings->more back");
+        check(SudokuEngine.transitionDirection("settings","home")==-1,"settings->home back");
+        check(SudokuEngine.transitionDirection("game","home")==-1,"game->home back");
+        check(SudokuEngine.transitionDirection("game","levels")==-1,"game->levels back");
+        check(SudokuEngine.transitionDirection("opening","home")==1,"opening->home forward");
+        // bottom nav tab order Statistics | Home | More
+        check(SudokuEngine.transitionDirection("stats","home")==1,"stats->home right");
+        check(SudokuEngine.transitionDirection("home","more")==1,"home->more right");
+        check(SudokuEngine.transitionDirection("stats","more")==1,"stats->more right");
+        check(SudokuEngine.transitionDirection("more","home")==-1,"more->home left");
+        check(SudokuEngine.transitionDirection("home","stats")==-1,"home->stats left");
+        check(SudokuEngine.transitionDirection("more","stats")==-1,"more->stats left");
+        // same-screen refresh: no slide
+        for(String sc:new String[]{"home","mode","daily","levels","stats","more","settings","how","game"})
+            check(SudokuEngine.transitionDirection(sc,sc)==0,"same screen no slide "+sc);
+        check(SudokuEngine.transitionDirection(null,"home")==0,"null from safe");
+        check(SudokuEngine.transitionDirection("home",null)==0,"null to safe");
+        // offsets: incoming from direction side, outgoing drifts opposite, smaller
+        check(SudokuEngine.transitionInOffset(1,1080)>0,"in from right");
+        check(SudokuEngine.transitionInOffset(-1,1080)<0,"in from left");
+        check(SudokuEngine.transitionOutOffset(1,1080)<0,"out drifts left");
+        check(SudokuEngine.transitionOutOffset(-1,1080)>0,"out drifts right");
+        check(Math.abs(SudokuEngine.transitionOutOffset(1,1080))
+            <Math.abs(SudokuEngine.transitionInOffset(1,1080)),"out drift smaller than in slide");
+        check(SudokuEngine.transitionInOffset(0,1080)==0,"crossfade no offset");
         System.out.println("ALL "+passed+" TESTS PASSED in "+(System.currentTimeMillis()-t0)+"ms");
     }
 

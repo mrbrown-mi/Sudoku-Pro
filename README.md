@@ -3,7 +3,7 @@
 Premium colorful Sudoku for Android — bright blue tiles, a compact one-hand
 number pad, and a relaxing background tune while you play.
 
-**[Download Sudoku Pro v1.1.2 (APK)](https://github.com/mrbrown-mi/Sudoku-Pro/releases/download/v1.1.2/SudokuPro-v1.1.2.apk)**
+**[Download Sudoku Pro v1.1.5 (APK)](https://github.com/mrbrown-mi/Sudoku-Pro/releases/download/v1.1.5/SudokuPro-v1.1.5.apk)**
 
 ## Features
 
@@ -20,7 +20,7 @@ number pad, and a relaxing background tune while you play.
 - **Statistics** — games played, wins, best times and more
 - **Animated background** — slowly drifting numbers, stars and colour behind
   the board, with smooth slide-and-fade transitions between screens and the
-  game centred on screen
+  game centred on screen, equal-size number-pad cards
 - **Relaxing tune** — choose from Garden, Calm, Bounce, Dusk, Quest, Santur,
   Music box, Rain, Arcade, Café, Auto or Off; game sounds switch separately,
   so you can turn effects off and keep enjoying the tune
@@ -29,7 +29,7 @@ number pad, and a relaxing background tune while you play.
 
 ## Install
 
-1. Download `SudokuPro-v1.1.2.apk` from the link above (or the
+1. Download `SudokuPro-v1.1.5.apk` from the link above (or the
    [Releases page](https://github.com/mrbrown-mi/Sudoku-Pro/releases)).
 2. Open the APK on your Android phone and allow installation when asked.
 3. Play — no account, no internet needed.

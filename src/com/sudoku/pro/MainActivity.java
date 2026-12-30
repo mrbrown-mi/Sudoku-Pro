@@ -415,6 +415,29 @@ public class MainActivity extends Activity {
     }
     LinearLayout col(int pad){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setPadding(dp(pad),dp(pad),dp(pad),dp(pad));return l;}
     LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+    /** Inner-screen header: title (emoji+text as one group) is centred on
+     *  the FULL screen width via an overlay FrameLayout, so the back
+     *  button on the left (and optional coin count on the right) never
+     *  shift it off-centre. Symmetric title padding keeps long titles
+     *  clear of both side controls while preserving exact centring. */
+    FrameLayout centeredHeader(String title,float sp,boolean showCoins,Runnable backAction){
+        FrameLayout top=new FrameLayout(this);
+        TextView tv=text(title,sp,Color.WHITE,true);
+        tv.setSingleLine(true);tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tv.setPadding(dp(64),0,dp(64),0);
+        top.addView(tv,new FrameLayout.LayoutParams(-1,dp(50),Gravity.CENTER));
+        Button back=btn("\u2039",0xFF4338CA,0xFF6D28D9,26);
+        back.setContentDescription(t("Back","\u09AB\u09BF\u09B0\u09C7 \u09AF\u09BE\u09A8"));
+        back.setOnClickListener(v->{sfx("tap");backAction.run();});
+        top.addView(back,new FrameLayout.LayoutParams(dp(54),dp(50),Gravity.START|Gravity.CENTER_VERTICAL));
+        if(showCoins){
+            TextView coin=text("\uD83E\uDE99 "+coins,16,0xFFFDE68A,true);
+            coin.setSingleLine(true);
+            FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(-2,dp(50),Gravity.END|Gravity.CENTER_VERTICAL);
+            top.addView(coin,clp);
+        }
+        return top;
+    }
     void add(LinearLayout parent,View v,int h,int top){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,h>0?dp(h):-2);lp.topMargin=dp(top);parent.addView(v,lp);
     }
@@ -542,7 +565,7 @@ public class MainActivity extends Activity {
         Button how=btn("\u2753  "+t("How to Play","\u0995\u09C0\u09AD\u09BE\u09AC\u09C7 \u0996\u09C7\u09B2\u09BE\u09AC\u09C7\u09A8"),0xFF0EA5E9,0xFF6366F1,20);
         how.setOnClickListener(v->{sfx("tap");showHow();});add(l,how,compact?54:64,12);
         spacer(l,1f);
-        add(l,text("Sudoku Pro v1.1.2\n"+t("Offline \u2022 No ads \u2022 No permissions","\u0985\u09AB\u09B2\u09BE\u0987\u09A8 \u2022 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09AA\u09A8 \u09A8\u09C7\u0987 \u2022 \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09B2\u09BE\u0997\u09C7 \u09A8\u09BE"),14,0xFFC7D2FE,false),48,0);
+        add(l,text("Sudoku Pro v1.1.5\n"+t("Offline \u2022 No ads \u2022 No permissions","\u0985\u09AB\u09B2\u09BE\u0987\u09A8 \u2022 \u09AC\u09BF\u099C\u09CD\u099E\u09BE\u09AA\u09A8 \u09A8\u09C7\u0987 \u2022 \u0985\u09A8\u09C1\u09AE\u09A4\u09BF \u09B2\u09BE\u0997\u09C7 \u09A8\u09BE"),14,0xFFC7D2FE,false),48,0);
         setMainContent(bg,l,"more");
     }
     void showHome(){
@@ -551,7 +574,10 @@ public class MainActivity extends Activity {
         LinearLayout top=row();
         TextView coin=text("\uD83E\uDE99 "+coins+"    \uD83D\uDD25 "+streak(),16,0xFFFDE68A,true);
         coin.setBackground(grad(0xFF312E81,0xFF581C87,24,0xFFF59E0B));addW(top,coin,1,48,0);
-        add(l,top,48,4);
+        // Coin/streak card: clear breathing room below the status bar
+        // (18dp column padding + this margin), not stuck to the top edge.
+        // The flexible spacers below absorb it, keeping Home one screen.
+        add(l,top,48,compact?14:22);
         spacer(l,0.7f);
         TextView logo=text("SUDOKU PRO",compact?36:42,Color.WHITE,true);logo.setShadowLayer(dp(4),0,dp(3),0xFFEC4899);
         add(l,logo,54,0);
@@ -576,11 +602,7 @@ public class MainActivity extends Activity {
     }
     void showMode(){
         inGame=false;screen="mode";Bg bg=root();LinearLayout l=col(20);
-        LinearLayout top=row();
-        Button back=btn("\u2039",0xFF4338CA,0xFF6D28D9,26);back.setOnClickListener(v->{sfx("tap");showHome();});
-        addW(top,back,0,50,0);top.getChildAt(0).getLayoutParams().width=dp(54);
-        addW(top,text(relaxed?"\uD83D\uDE0C "+t("Relaxed","\u0986\u09B0\u09BE\u09AE"):"\uD83C\uDFC6 "+t("Challenge","\u099A\u09CD\u09AF\u09BE\u09B2\u09C7\u099E\u09CD\u099C"),22,Color.WHITE,true),1,50,8);
-        add(l,top,50,10);
+        add(l,centeredHeader(relaxed?"\uD83D\uDE0C "+t("Relaxed","\u0986\u09B0\u09BE\u09AE"):"\uD83C\uDFC6 "+t("Challenge","\u099A\u09CD\u09AF\u09BE\u09B2\u09C7\u099E\u09CD\u099C"),22,false,()->showHome()),50,10);
         add(l,text(t("Classic Sudoku","\u0995\u09CD\u09B2\u09BE\u09B8\u09BF\u0995 \u09B8\u09C1\u09A1\u09CB\u0995\u09C1"),30,Color.WHITE,true),44,30);
         add(l,text(relaxed?t("Take your time. Mistakes never end the game.","\u09B8\u09AE\u09AF\u09BC \u09A8\u09BF\u09A8\u0964 \u09AD\u09C1\u09B2\u09C7 \u0996\u09C7\u09B2\u09BE \u09B6\u09C7\u09B7 \u09B9\u09AF\u09BC \u09A8\u09BE\u0964")
                           :t("Three hearts. Three mistakes and the game ends.","\u09A4\u09BF\u09A8\u099F\u09BF \u09B9\u09C3\u09A6\u09AF\u09BC\u0964 \u09A4\u09BF\u09A8 \u09AD\u09C1\u09B2\u09C7\u0987 \u0996\u09C7\u09B2\u09BE \u09B6\u09C7\u09B7\u0964"),15,0xFFE0E7FF,false),28,4);
@@ -744,27 +766,36 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(boardSize,boardSize);blp.topMargin=dp(6);blp.gravity=Gravity.CENTER_HORIZONTAL;
         l.addView(board,blp);
         msgText=text(t("Tap a cell, then a number","\u0998\u09B0 \u099B\u09C1\u0981\u09AF\u09BC\u09C7 \u09B8\u0982\u0996\u09CD\u09AF\u09BE \u09AC\u09C7\u099B\u09C7 \u09A8\u09BF\u09A8"),14,Color.WHITE,true);add(l,msgText,24,4);
-        // Yellow pad: 9x9 keeps the one-hand ~65% pad (1-5 / 6-9+rubber);
-        // 12x12 / 15x15 use a wider 8-column pad so 1-12 / 1-15 + rubber
-        // still fit in 2 rows on one screen.
+        // Yellow pad: cards (numbers + rubber) in 2 rows as equal as
+        // possible, first row gets the extra card (9:5+5, 12:7+6, 15:8+8).
+        // Every card has the SAME fixed width+height (no weights, which let
+        // two-digit / short-row cards stretch); a short second row gets an
+        // empty slot at the end. 9x9 keeps the one-hand ~65% pad width.
         Arrays.fill(numBtns,null);
         int cols=SudokuEngine.padColumns(size);
         int padWidth=size==9?SudokuEngine.padWidthPx(screenW):screenW-dp(24);
+        int cardW=SudokuEngine.padCardWidthPx(size,padWidth,dp(7));
         int[] padVals=SudokuEngine.padValues(size);
-        int rows=(padVals.length+cols-1)/cols;
+        int rows=2;
         for(int r=0;r<rows;r++){
-            LinearLayout pad=row();
+            LinearLayout pad=row();pad.setGravity(Gravity.CENTER);
             for(int c=0;c<cols;c++){
-                int idx=r*cols+c;if(idx>=padVals.length)break;
-                final int num=padVals[idx];
-                if(num==0){
+                int idx=r*cols+c;
+                View card;
+                if(idx>=padVals.length){
+                    card=new View(this); // empty slot: same size, no stretch
+                }else if(padVals[idx]==0){
                     EraserView er=new EraserView(this);
-                    er.setOnClickListener(v->erase());addW(pad,er,1,padH,c==0?0:7);
+                    er.setOnClickListener(v->erase());card=er;
                 }else{
+                    final int num=padVals[idx];
                     Button b=iconBtn(String.valueOf(num),0xFFFFE93B,0xFFFFC400,num>=10?21:26);
                     b.setTextColor(0xFFC2540A);b.setSingleLine(true);b.setPadding(dp(1),0,dp(1),0);
-                    b.setOnClickListener(v->place(num));numBtns[num]=b;addW(pad,b,1,padH,c==0?0:7);
+                    b.setMinimumWidth(0);
+                    b.setOnClickListener(v->place(num));numBtns[num]=b;card=b;
                 }
+                LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(cardW,dp(padH));
+                cardLp.leftMargin=c==0?0:dp(7);pad.addView(card,cardLp);
             }
             LinearLayout.LayoutParams plp=new LinearLayout.LayoutParams(padWidth,dp(padH));
             plp.topMargin=dp(r==0?6:7);plp.gravity=Gravity.CENTER_HORIZONTAL;
@@ -888,11 +919,9 @@ public class MainActivity extends Activity {
         else if(!relaxed&&mistakes>=3)gameOverDialog();
     }
     List<Integer> peers(int idx){
-        Set<Integer> s=new HashSet<>();int r=idx/size,c=idx%size;
-        int br=SudokuEngine.boxRows(size),bc=SudokuEngine.boxCols(size);
-        for(int i=0;i<size;i++){s.add(r*size+i);s.add(i*size+c);}
-        for(int i=0;i<br;i++)for(int j=0;j<bc;j++)s.add((r/br*br+i)*size+c/bc*bc+j);
-        s.remove(idx);return new ArrayList<>(s);
+        List<Integer> out=new ArrayList<>();
+        for(int v:SudokuEngine.peersOf(size,idx))out.add(v);
+        return out;
     }
     int checkCompletions(int idx,int n){
         Set<Integer> sweep=new HashSet<>();int r=idx/size,c=idx%size;boolean done=false;
@@ -1039,12 +1068,7 @@ public class MainActivity extends Activity {
 
     String todayStr(){return new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());}
     void header(LinearLayout l,String title){
-        LinearLayout top=row();
-        Button back=btn("‹",0xFF4338CA,0xFF6D28D9,26);back.setOnClickListener(v->showHome());
-        addW(top,back,0,50,0);top.getChildAt(0).getLayoutParams().width=dp(52);
-        addW(top,text(title,24,Color.WHITE,true),1,50,8);
-        addW(top,text("🪙 "+coins,16,0xFFFDE68A,true),0,50,8);
-        add(l,top,50,6);
+        add(l,centeredHeader(title,24,true,()->showHome()),50,6);
     }
     void modeChips(LinearLayout l,Runnable refresh){
         LinearLayout rr=row();
@@ -1227,7 +1251,7 @@ public class MainActivity extends Activity {
         toggleRow(l,"📳 "+t("Vibration","কম্পন"),"vib",true,null);
         toggleRow(l,"✓ "+t("Auto-check mistakes","ভুল স্বয়ংক্রিয় দেখান"),"autocheck",true,null);
         toggleRow(l,"✦ "+t("Highlight row / column / box","সারি / কলাম / বাক্স দেখান"),"highlight",true,null);
-        add(l,text("Sudoku Pro v1.1.2\n"+t("Offline • No ads • No permissions","অফলাইন • বিজ্ঞাপন নেই • অনুমতি লাগে না"),14,0xFFC7D2FE,false),48,20);
+        add(l,text("Sudoku Pro v1.1.5\n"+t("Offline • No ads • No permissions","অফলাইন • বিজ্ঞাপন নেই • অনুমতি লাগে না"),14,0xFFC7D2FE,false),48,20);
         setMainContent(bg,scroll(l),"more");
     }
     void showHow(){

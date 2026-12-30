@@ -15,6 +15,44 @@ public final class SudokuEngine {
     public static final int[] SIZES={9,12,15};
     public static int boxRows(int size){return 3;}
     public static int boxCols(int size){return size/3;}
+    /** Box index of a cell: boxes are boxRows tall x boxCols wide
+     *  (9:3x3, 12:3 rows x 4 cols, 15:3 rows x 5 cols), numbered
+     *  left-to-right, top-to-bottom. Single source of truth for
+     *  generator, solver, peers, highlight and drawing separators. */
+    public static int boxIndex(int size,int idx){
+        int r=idx/size,c=idx%size;
+        return (r/boxRows(size))*(size/boxCols(size))+(c/boxCols(size));
+    }
+    /** Cells of one box, exactly size cells (12 for 12x12, 15 for 15x15). */
+    public static int[] boxCells(int size,int box){
+        int br=boxRows(size),bc=boxCols(size),perRow=size/bc;
+        int r0=(box/perRow)*br,c0=(box%perRow)*bc;
+        int[] out=new int[size];int k=0;
+        for(int a=0;a<br;a++)for(int b=0;b<bc;b++)out[k++]=(r0+a)*size+c0+b;
+        return out;
+    }
+    /** True when a bold box separator goes AFTER row/col i (0-based).
+     *  12x12: rows after 2,5,8 (i.e. rows 3/6/9), cols after 3,7 (4/8).
+     *  15x15: rows after 2,5,8,11, cols after 4,9. 9x9: after 2,5 both. */
+    public static boolean boxSeparatorAfter(int size,int i,boolean rowAxis){
+        int span=rowAxis?boxRows(size):boxCols(size);
+        return i+1<size&&(i+1)%span==0;
+    }
+    /** Number of bold box gaps along one axis. */
+    public static int boxGapCount(int size,boolean rowAxis){
+        return size/(rowAxis?boxRows(size):boxCols(size))-1;
+    }
+    /** All peers of a cell (same row, column or box), excluding itself. */
+    public static int[] peersOf(int size,int idx){
+        java.util.Set<Integer> set=new java.util.TreeSet<>();
+        int r=idx/size,c=idx%size;
+        for(int k=0;k<size;k++){set.add(r*size+k);set.add(k*size+c);}
+        for(int cell:boxCells(size,boxIndex(size,idx)))set.add(cell);
+        set.remove(idx);
+        int[] out=new int[set.size()];int k=0;
+        for(int v:set)out[k++]=v;
+        return out;
+    }
     public static int cells(int size){return size*size;}
     public static boolean isSize(int size){return size==9||size==12||size==15;}
     /** Target givens per size/difficulty. Big boards keep a higher given
@@ -224,8 +262,21 @@ public final class SudokuEngine {
         }
         return true;
     }
-    /** Number-pad layout: values in order, 0 = rubber. 9: 5+5, big: 8-wide. */
-    public static int padColumns(int size){return size==9?5:8;}
+    /** Number-pad layout: values in order, 0 = rubber. Cards (numbers +
+     *  rubber) split into 2 rows as equal as possible; first row gets the
+     *  extra card when odd, so second row has fewer (9:5+5, 12:7+6,
+     *  15:8+8). Every card is the same fixed width — an empty slot fills
+     *  the short row instead of stretching its cards. */
+    public static int padColumns(int size){return (size+2)/2;}
+    public static int padRowCount(int size,int row){
+        int total=size+1,cols=padColumns(size);
+        return row==0?Math.min(cols,total):Math.max(0,total-cols);
+    }
+    /** Fixed card width px for a pad of padWidthPx with gapPx between cards. */
+    public static int padCardWidthPx(int size,int padWidthPx,int gapPx){
+        int cols=padColumns(size);
+        return (padWidthPx-(cols-1)*gapPx)/cols;
+    }
     public static int[] padValues(int size){
         int[] out=new int[size+1];
         for(int i=0;i<size;i++)out[i]=i+1;

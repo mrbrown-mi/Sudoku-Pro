@@ -13,15 +13,35 @@ public class BoardView extends View {
         if(values.length!=cells){values=new int[cells];solution=new int[cells];notes=new int[cells];given=new boolean[cells];}
         sweep=new boolean[cells];selected=-1;
     }
-    int boxR(){return 3;} int boxC(){return size/3;}
+    int boxR(){return SudokuEngine.boxRows(size);} int boxC(){return SudokuEngine.boxCols(size);}
     float gapPx(float dens){return Math.max(1.5f,dens*(size==9?2.2f:size==12?1.6f:1.2f));}
     float boxGapPx(float dens){return dens*(size==9?7f:size==12?5f:4f);}
+    // v1.1.3 fix: boxes are 3 rows tall x size/3 cols wide, so the bold
+    // separators differ per axis (12x12: after rows 3/6/9, cols 4/8;
+    // 15x15: after rows 3/6/9/12, cols 5/10). The old code used the
+    // column span for rows too, drawing 4x4 / 5x5 groups. Cell size now
+    // fits BOTH axes (more row gaps on big boards) and the board content
+    // is centred in the square view.
     float cellPx(float dens){
         float gap=gapPx(dens),boxGap=boxGapPx(dens);
-        return (getWidth()-(size-1)*gap-(size/boxC()-1)*boxGap)/size;
+        float byW=(getWidth()-(size-1)*gap-SudokuEngine.boxGapCount(size,false)*boxGap)/size;
+        float byH=(getHeight()-(size-1)*gap-SudokuEngine.boxGapCount(size,true)*boxGap)/size;
+        return Math.min(byW,byH);
     }
-    float posPx(int i,float dens){float gap=gapPx(dens),boxGap=boxGapPx(dens);
-        return i*(cellPx(dens)+gap)+(i/boxC())*boxGap;}
+    float contentPx(boolean rowAxis,float dens){
+        return size*cellPx(dens)+(size-1)*gapPx(dens)
+            +SudokuEngine.boxGapCount(size,rowAxis)*boxGapPx(dens);
+    }
+    float offsetPx(boolean rowAxis,float dens){
+        float view=rowAxis?getHeight():getWidth();
+        return Math.max(0,(view-contentPx(rowAxis,dens))/2f);
+    }
+    float posXPx(int c,float dens){
+        return offsetPx(false,dens)+c*(cellPx(dens)+gapPx(dens))+(c/boxC())*boxGapPx(dens);
+    }
+    float posYPx(int r,float dens){
+        return offsetPx(true,dens)+r*(cellPx(dens)+gapPx(dens))+(r/boxR())*boxGapPx(dens);
+    }
     public int selected=-1; public boolean autoCheck=true,highlight=true,paused=false,night=false;
     public int correctCell=-1; public long correctStart=0;
     public long popStart=0,shakeStart=0,sweepStart=0; public int popCell=-1,shakeCell=-1;
@@ -40,7 +60,8 @@ public class BoardView extends View {
             float dens=getResources().getDisplayMetrics().density;
             float cell=cellPx(dens);
             int c=-1,r=-1;
-            for(int i=0;i<size;i++){float x=posPx(i,dens);if(e.getX()>=x&&e.getX()<=x+cell)c=i;if(e.getY()>=x&&e.getY()<=x+cell)r=i;}
+            for(int i=0;i<size;i++){float x=posXPx(i,dens),y=posYPx(i,dens);
+                if(e.getX()>=x&&e.getX()<=x+cell)c=i;if(e.getY()>=y&&e.getY()<=y+cell)r=i;}
             if(r>=0&&r<size&&c>=0&&c<size&&listener!=null)listener.onCell(r*size+c);
             return true;
         }
@@ -57,9 +78,9 @@ public class BoardView extends View {
         p.setStyle(Paint.Style.FILL); p.setTextAlign(Paint.Align.CENTER);
         for(int i=0;i<size*size;i++){
             int r=i/size,c=i%size;
-            float x=posPx(c,dens), y=posPx(r,dens);
+            float x=posXPx(c,dens), y=posYPx(r,dens);
             boolean wrong=autoCheck&&!given[i]&&values[i]!=0&&solution[i]!=0&&values[i]!=solution[i];
-            boolean peer=highlight&&selected>=0&&(r==selR||c==selC||(r/boxR()==selR/boxR()&&c/boxC()==selC/boxC()));
+            boolean peer=highlight&&selected>=0&&(r==selR||c==selC||SudokuEngine.boxIndex(size,i)==SudokuEngine.boxIndex(size,selected));
             boolean same=highlight&&selV!=0&&values[i]==selV;
             int tile;
             if(wrong)tile=0xFFF0445E;

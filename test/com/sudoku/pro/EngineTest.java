@@ -195,9 +195,26 @@ public class EngineTest{
             check(pad.length==size+1&&pad[size]==0,"pad rubber last "+size);
             boolean[] seen=new boolean[size+1];
             for(int i=0;i<size;i++){check(pad[i]>=1&&pad[i]<=size&&!seen[pad[i]],"pad value "+size+" "+pad[i]);seen[pad[i]]=true;}
-            check(SudokuEngine.padColumns(size)==8,"big pad 8 columns "+size);
         }
-        check(SudokuEngine.padColumns(9)==5&&SudokuEngine.padValues(9).length==10,"9 pad unchanged");
+        // v1.1.4 pad: 2 rows as equal as possible, first row extra if odd,
+        // every card same fixed width (empty slot, never stretch)
+        check(SudokuEngine.padColumns(9)==5&&SudokuEngine.padValues(9).length==10,"9 pad 5 cols");
+        check(SudokuEngine.padColumns(12)==7,"12 pad 7 cols");
+        check(SudokuEngine.padColumns(15)==8,"15 pad 8 cols");
+        int[][] expectRows={{9,5,5},{12,7,6},{15,8,8}};
+        for(int[] e:expectRows){
+            int sz=e[0];
+            check(SudokuEngine.padRowCount(sz,0)==e[1],"pad row1 count "+sz);
+            check(SudokuEngine.padRowCount(sz,1)==e[2],"pad row2 count "+sz);
+            check(e[1]+e[2]==sz+1&&e[1]>=e[2]&&e[1]-e[2]<=1,"pad rows balanced "+sz);
+            // identical card width in both rows at phone widths
+            for(int pw:new int[]{702,1008,1080}){
+                int cw=SudokuEngine.padCardWidthPx(sz,pw,21);
+                int cols=SudokuEngine.padColumns(sz);
+                check(cw>0&&cw*cols+(cols-1)*21<=pw,"pad cards fit "+sz+" pw="+pw);
+                check(pw-(cw*cols+(cols-1)*21)<cols,"pad width remainder <1px/card "+sz);
+            }
+        }
         // contradiction on big board rejected
         int[] badBig=new int[144];badBig[0]=7;badBig[1]=7;
         check(SudokuEngine.countSolutions(12,badBig,2)==0,"12 contradiction");
@@ -284,6 +301,82 @@ public class EngineTest{
         check(Math.abs(SudokuEngine.transitionOutOffset(1,1080))
             <Math.abs(SudokuEngine.transitionInOffset(1,1080)),"out drift smaller than in slide");
         check(SudokuEngine.transitionInOffset(0,1080)==0,"crossfade no offset");
+
+        // ---- v1.1.3: box/group geometry (12: 3 rows x 4 cols, 15: 3x5) ----
+        for(int size:new int[]{9,12,15}){
+            int br=SudokuEngine.boxRows(size),bc=SudokuEngine.boxCols(size);
+            check(br==3&&bc==size/3&&br*bc==size,"box is "+br+"x"+bc+"="+size+" cells");
+            // every cell maps to the box containing exactly its br x bc block
+            for(int idx=0;idx<size*size;idx++){
+                int r=idx/size,c=idx%size,box=SudokuEngine.boxIndex(size,idx);
+                check(box==(r/br)*(size/bc)+(c/bc),"boxIndex "+size+" cell "+idx);
+                int[] cells=SudokuEngine.boxCells(size,box);
+                check(cells.length==size,"box cell count "+size);
+                boolean contains=false;
+                for(int cell:cells){
+                    if(cell==idx)contains=true;
+                    check(cell/size/br==r/br&&cell%size/bc==c/bc,"box member block "+size+" "+idx+"->"+cell);
+                    check(SudokuEngine.boxIndex(size,cell)==box,"box member same box "+size);
+                }
+                check(contains,"box contains cell "+size+" "+idx);
+            }
+            // boxes partition the board: size boxes, each cell in exactly one
+            int[] cover=new int[size*size];
+            for(int b=0;b<size;b++)for(int cell:SudokuEngine.boxCells(size,b))cover[cell]++;
+            for(int v:cover)check(v==1,"boxes partition "+size);
+            // separators: rows every 3, cols every size/3, never after last
+            for(int i=0;i<size;i++){
+                check(SudokuEngine.boxSeparatorAfter(size,i,true)==(i+1<size&&(i+1)%3==0),
+                    "row separator "+size+" after "+i);
+                check(SudokuEngine.boxSeparatorAfter(size,i,false)==(i+1<size&&(i+1)%bc==0),
+                    "col separator "+size+" after "+i);
+            }
+            check(SudokuEngine.boxGapCount(size,true)==size/3-1,"row box gaps "+size);
+            check(SudokuEngine.boxGapCount(size,false)==2,"col box gaps "+size);
+            // peers: row+col+box union, symmetric, no self, exact count
+            for(int idx=0;idx<size*size;idx++){
+                int[] peers=SudokuEngine.peersOf(size,idx);
+                int r=idx/size,c=idx%size;
+                java.util.Set<Integer> expect=new java.util.HashSet<>();
+                for(int k=0;k<size;k++){expect.add(r*size+k);expect.add(k*size+c);}
+                for(int cell:SudokuEngine.boxCells(size,SudokuEngine.boxIndex(size,idx)))expect.add(cell);
+                expect.remove(idx);
+                check(peers.length==expect.size(),"peer count "+size+" "+idx);
+                for(int peer:peers){
+                    check(peer!=idx&&expect.contains(peer),"peer valid "+size);
+                    boolean back=false;
+                    for(int q:SudokuEngine.peersOf(size,peer))if(q==idx)back=true;
+                    check(back,"peer symmetric "+size+" "+idx+"<->"+peer);
+                }
+            }
+            // duplicate inside a box (different row AND column) = no solution;
+            // same value in different boxes/rows/cols is allowed
+            int[] dupBox=new int[size*size];
+            dupBox[0]=1;dupBox[(br-1)*size+(bc-1)]=1;
+            check(SudokuEngine.countSolutions(size,dupBox,2)==0,"duplicate in box rejected "+size);
+            int[] okApart=new int[size*size];
+            okApart[0]=1;okApart[br*size+bc]=1;
+            check(SudokuEngine.countSolutions(size,okApart,2)>=1,"same value apart allowed "+size);
+            // generated puzzle: unique + solution valid under correct boxes
+            SudokuEngine.Puzzle gp=SudokuEngine.generate(size,1,424242L+size);
+            check(SudokuEngine.countSolutions(size,gp.puzzle,2)==1,"unique under correct boxes "+size);
+            check(SudokuEngine.isValidComplete(size,gp.solution),"valid under correct boxes "+size);
+            for(int b=0;b<size;b++){
+                boolean[] seenV=new boolean[size+1];
+                for(int cell:SudokuEngine.boxCells(size,b)){
+                    check(!seenV[gp.solution[cell]],"solution box no dup "+size+" box "+b);
+                    seenV[gp.solution[cell]]=true;
+                }
+            }
+        }
+        // explicit separator positions Mohammad asked for
+        check(SudokuEngine.boxSeparatorAfter(12,2,true)&&SudokuEngine.boxSeparatorAfter(12,5,true)
+            &&SudokuEngine.boxSeparatorAfter(12,8,true)&&!SudokuEngine.boxSeparatorAfter(12,3,true)
+            &&!SudokuEngine.boxSeparatorAfter(12,7,true),"12 rows sep after 3/6/9 only");
+        check(SudokuEngine.boxSeparatorAfter(12,3,false)&&SudokuEngine.boxSeparatorAfter(12,7,false)
+            &&!SudokuEngine.boxSeparatorAfter(12,2,false),"12 cols sep after 4/8 only");
+        check(SudokuEngine.boxSeparatorAfter(15,11,true)&&SudokuEngine.boxSeparatorAfter(15,4,false)
+            &&SudokuEngine.boxSeparatorAfter(15,9,false),"15 rows 3/6/9/12 cols 5/10");
         System.out.println("ALL "+passed+" TESTS PASSED in "+(System.currentTimeMillis()-t0)+"ms");
     }
 

@@ -7,7 +7,7 @@ OUT_DIR="${OUT_DIR:-$HOME/workspace/goals/sudoku-pro-game/files}"; [ -d "$(dirna
 rm -rf build/gen build/classes build/dex build/compiled.zip build/unsigned.apk build/aligned.apk
 mkdir -p build/gen build/classes build/dex
 "$BT/aapt2" compile --dir res -o build/compiled.zip
-"$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java build/gen -A assets --min-sdk-version 26 --target-sdk-version 36 --version-code 4 --version-name 1.1.2 build/compiled.zip
+"$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java build/gen -A assets --min-sdk-version 26 --target-sdk-version 36 --version-code 7 --version-name 1.1.5 build/compiled.zip
 find src build/gen -name '*.java' > build/sources.txt
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex $(find build/classes -name '*.class')
